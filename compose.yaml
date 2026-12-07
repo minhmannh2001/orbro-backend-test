@@ -1,0 +1,21 @@
+services:
+  # RTSP server that plays the role of the IP cameras.
+  mediamtx:
+    image: bluenviron/mediamtx:1.22.1
+    volumes:
+      - ./simulator/mediamtx.yml:/mediamtx.yml:ro
+    ports:
+      - "${RTSP_PORT:-8554}:8554"
+
+  # Loops each video file into rtsp://mediamtx:8554/camNN (no transcoding).
+  publisher:
+    build: .
+    init: true
+    command: ["bash", "/app/simulator/publish.sh"]
+    environment:
+      CAMERA_COUNT: ${CAMERA_COUNT:-4}
+      VIDEO_FILES: ${VIDEO_FILES:-}
+    volumes:
+      - ./data/b1_streaming:/videos:ro
+    depends_on:
+      - mediamtx

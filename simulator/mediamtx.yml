@@ -1,0 +1,9 @@
+# Only RTSP over TCP is needed: the simulator publishes, the backend reads.
+rtsp: yes
+rtspTransports: [tcp]
+rtmp: no
+hls: no
+webrtc: no
+srt: no
+paths:
+  all_others:

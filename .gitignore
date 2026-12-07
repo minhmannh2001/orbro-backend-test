@@ -1,3 +1,7 @@
 .DS_Store
 # Video do ORBRO cung cấp (~420 MB): không commit
 data/**/*.mp4
+
+# Python
+__pycache__/
+.pytest_cache/
