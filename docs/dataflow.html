@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B1 – Luồng dữ liệu hệ thống camera streaming</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1c2330; --muted: #5b6577; --line: #d5dae3;
+    --p1: #6b7a99; --p2: #7b5cd6; --p3: #2f6fde; --p4: #d0453f; --p5: #2f9e6e;
+    --sev-high: #c43d3d; --sev-mid: #d9822b; --sev-low: #4a8f5a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 16px 24px 4px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0; }
+  .toolbar { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 24px; align-items: center; }
+  .toolbar button { border: 1px solid var(--line); background: var(--card); border-radius: 6px; padding: 5px 11px; cursor: pointer; font: inherit; font-size: 13px; }
+  .toolbar button:hover { border-color: var(--p3); }
+  .toolbar button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .toolbar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 6px; }
+  .toolbar .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+
+  .scroll { overflow-x: auto; padding: 0 24px; }
+  .canvas { position: relative; width: 1230px; height: 710px; margin: 4px 0 8px; }
+  svg.layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  svg#lines { z-index: 0; pointer-events: none; }
+  svg#badges { z-index: 2; pointer-events: none; }
+  svg#badges g { pointer-events: all; cursor: pointer; }
+  svg#badges text { font-size: 11px; font-weight: 700; fill: #fff; }
+  .edge { transition: opacity .15s; }
+  .dim { opacity: .12; }
+
+  .node { position: absolute; z-index: 1; width: 190px; height: 90px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 11px; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,.04); transition: border-color .15s, box-shadow .15s, opacity .15s; overflow: hidden; }
+  .node:hover, .node:focus-visible { border-color: var(--p3); box-shadow: 0 2px 10px rgba(47,111,222,.15); outline: none; }
+  .node.active { outline: 2px solid var(--p3); }
+  .node .k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  .node .t { font-weight: 600; font-size: 13.5px; line-height: 1.25; margin: 1px 0 2px; }
+  .node .d { font-size: 11.5px; color: var(--muted); line-height: 1.3; }
+  .node .badges { position: absolute; top: 7px; right: 8px; display: flex; gap: 3px; }
+  .node .badges .b { font-size: 9.5px; padding: 0 5px; }
+  .b { font-size: 10.5px; border-radius: 10px; padding: 0 7px; color: #fff; }
+  .b.high { background: var(--sev-high); } .b.mid { background: var(--sev-mid); } .b.low { background: var(--sev-low); }
+  .g-src { border-top: 3px solid #8aa4cf; } .g-data { border-top: 3px solid var(--p3); }
+  .g-ctrl { border-top: 3px solid var(--p2); } .g-mon { border-top: 3px solid var(--p4); }
+  .g-ui { border-top: 3px solid #1c2330; } .g-store { border-top: 3px solid #9aa3b2; }
+  .zone { position: absolute; z-index: 0; font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+
+  /* Step list */
+  .steps { display: grid; grid-template-columns: repeat(5, minmax(220px, 1fr)); gap: 12px; padding: 4px 24px 24px; }
+  .phase { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .phase h4 { margin: 0 0 6px; font-size: 13px; }
+  .phase ol { margin: 0; padding: 0; list-style: none; }
+  .phase li { display: flex; gap: 8px; padding: 4px 4px; border-radius: 6px; cursor: pointer; font-size: 12.5px; line-height: 1.35; }
+  .phase li:hover, .phase li.active { background: #eef2fb; }
+  .num { flex: none; width: 20px; height: 20px; border-radius: 50%; color: #fff; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+  .framepath { margin: 0 24px 8px; padding: 8px 12px; background: #eaf0fc; border-radius: 8px; font-size: 13px; }
+  .framepath .num { vertical-align: -4px; margin: 0 2px; }
+
+  /* Drawer */
+  .drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(560px, 100vw); background: var(--card); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0,0,0,.08); transform: translateX(100%); transition: transform .2s; z-index: 10; overflow-y: auto; }
+  .drawer.open { transform: none; }
+  .drawer .head { position: sticky; top: 0; background: var(--card); padding: 14px 20px 10px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; z-index: 1; }
+  .drawer h2 { font-size: 17px; margin: 0; display: flex; gap: 8px; align-items: center; }
+  .drawer .close { border: none; background: none; font-size: 22px; cursor: pointer; color: var(--muted); line-height: 1; }
+  .drawer .nav { display: flex; gap: 6px; padding: 8px 20px 0; }
+  .drawer .nav button { border: 1px solid var(--line); background: var(--card); border-radius: 6px; padding: 3px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+  .drawer .body { padding: 4px 20px 32px; }
+  .drawer h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 16px 0 6px; }
+  .drawer ul { margin: 0; padding-left: 18px; }
+  .drawer li { margin: 4px 0; }
+  .kv { display: grid; grid-template-columns: 110px 1fr; gap: 4px 10px; font-size: 13px; }
+  .kv div:nth-child(odd) { color: var(--muted); }
+  .issue { border-left: 3px solid var(--line); padding: 6px 10px; margin: 8px 0; background: #fafbfc; border-radius: 0 6px 6px 0; }
+  .issue.high { border-color: var(--sev-high); } .issue.mid { border-color: var(--sev-mid); } .issue.low { border-color: var(--sev-low); }
+  .issue .p { font-weight: 600; }
+  .issue .s { color: var(--muted); margin-top: 2px; }
+  .issue .s::before { content: "Giải pháp: "; color: var(--ink); font-weight: 500; }
+  .tag { display: inline-block; font-size: 10px; padding: 0 6px; border-radius: 8px; vertical-align: 1px; margin-left: 4px; border: 1px solid; font-weight: 400; }
+  .tag.measured { color: #2c7a43; border-color: #2c7a43; }
+  .tag.estimate { color: #9a6a12; border-color: #9a6a12; }
+  .tag.unverified { color: #a33; border-color: #a33; }
+  .tag.open { color: #6b4fc4; border-color: #6b4fc4; }
+  .steplink { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; margin: 2px 8px 2px 0; font-size: 13px; }
+  .steplink:hover { text-decoration: underline; }
+  code { background: #eef1f6; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  pre { background: #eef1f6; padding: 8px 10px; border-radius: 6px; overflow-x: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th, td { border: 1px solid var(--line); padding: 5px 7px; text-align: left; vertical-align: top; }
+  th { background: #f0f2f6; }
+  .note { color: var(--muted); font-size: 12px; padding: 0 24px 24px; }
+  .ok { color: #2c7a43; font-weight: 700; } .no { color: #c43d3d; font-weight: 700; } .part { color: #b06a10; font-weight: 700; }
+  .opt { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
+  .opt.rec { border: 2px solid var(--p3); }
+  .opt h4 { margin: 0 0 4px; font-size: 14px; }
+  .opt .flow { font-size: 12px; background: #eef1f6; border-radius: 6px; padding: 4px 8px; margin: 4px 0 6px; }
+  .pc { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 12.5px; }
+  .pc ul { padding-left: 16px; }
+  .pc > div > b { display: block; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>B1: Luồng dữ liệu hệ thống quản lý camera và streaming video</h1>
+  <p class="sub">Phương án A (backend decode). Số trên mũi tên = thứ tự bước. Bấm vào số, bấm vào bước trong danh sách bên dưới, hoặc bấm vào ô để xem chi tiết. Phím ← → để chuyển bước.</p>
+</header>
+
+<div class="toolbar" id="toolbar">
+  <button data-phase="all" class="on">Tất cả bước</button>
+</div>
+
+<div class="scroll">
+  <div class="canvas" id="canvas">
+    <svg class="layer" id="lines"></svg>
+    <svg class="layer" id="badges"></svg>
+  </div>
+</div>
+
+<div class="framepath" id="framepath"></div>
+<div class="steps" id="steps"></div>
+<p class="note">Nhãn <span class="tag measured">đo</span> = số đo thật trên Apple M4 / 16 GB / 10 core (2026-12-07). <span class="tag estimate">ước lượng</span> = phép tính từ số liệu, chưa đo. <span class="tag unverified">chưa kiểm chứng</span> = rủi ro cần dựng thử. <span class="tag open">câu hỏi mở</span> = cần quyết định. Lệnh và payload trong các bước chỉ để minh hoạ, chưa phải code cuối cùng.</p>
+
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="head"><h2 id="dTitle"></h2><button class="close" id="dClose" aria-label="Đóng">×</button></div>
+  <div class="nav" id="dNav"></div>
+  <div class="body" id="dBody"></div>
+</aside>
+
+<script>
+const M = '<span class="tag measured">đo</span>';
+const E = '<span class="tag estimate">ước lượng</span>';
+const U = '<span class="tag unverified">chưa kiểm chứng</span>';
+const Q = '<span class="tag open">câu hỏi mở</span>';
+
+// ---------- Layout grid (fixed coordinates so edges can be routed through gaps) ----------
+const COLX = [20, 270, 520, 770, 1020];   // box width 190, gap 60
+const ROWY = [20, 200, 420, 600];          // box height 90
+const W = 190, H = 90;
+
+const PHASES = [
+  { id: 1, name: 'Chuẩn bị nguồn giả lập', color: 'var(--p1)' },
+  { id: 2, name: 'Đăng ký camera', color: 'var(--p2)' },
+  { id: 3, name: 'Luồng video lên web', color: 'var(--p3)' },
+  { id: 4, name: 'Sự cố và phục hồi', color: 'var(--p4)' },
+  { id: 5, name: 'Đo lường', color: 'var(--p5)' },
+];
+
+const NODES = [
+  { id: 'files', c: 0, r: 0, g: 'src', k: 'Nguồn', t: 'File video MP4', d: '17 file trong data/b1_streaming',
+    analogy: 'Kho băng ghi hình. Thay cho camera thật vì không có camera.',
+    role: 'Nguồn nội dung cho camera giả lập. Mỗi file được phát lặp vô hạn thành 1 luồng RTSP.',
+    issues: [
+      { sev: 'mid', p: `Clip rất ngắn: chair 4.6s, kickboard 4.9s ${M}. Loop lặp lại mỗi vài giây nên mọi lỗi ở điểm nối vòng sẽ xuất hiện liên tục.`, s: 'Test kỹ điểm nối vòng ở bước 1–2. Clip ngắn lại là ca test tốt cho chuyện timestamp.' },
+      { sev: 'mid', p: `Thông số lẫn lộn: 800x600@30, 720p@29.97/59.94, 1080p@24/29.97/60. fall2 và lpr có B-frame ${M}.`, s: 'Không giả định một độ phân giải hay FPS cố định. FPS nguồn đọc từ stream, không lấy từ config.' },
+      { sev: 'mid', p: `GOP (khoảng cách keyframe) khác nhau: chair/helmet 1s, lpr 4.17s ${M}.`, s: 'Ngưỡng sự cố lúc khởi động phải lớn hơn GOP lớn nhất (bước 7, 15).' },
+      { sev: 'low', p: 'Chỉ có 17 file, nhưng cần demo tới 32 kênh.', s: 'Một file phát ra nhiều path RTSP (cam01..cam32). Ghi rõ điều này trong report.' },
+      { sev: 'low', p: 'File không nằm trong git (417 MiB).', s: 'README ghi rõ bước giải nén. Script kiểm tra file tồn tại trước khi chạy.' },
+    ],
+    port: 'Không phụ thuộc máy. Thư mục được mount vào container.' },
+
+  { id: 'pub', c: 1, r: 0, g: 'src', k: 'Nguồn', t: 'Publisher (ffmpeg loop)', d: 'Phát file thành RTSP theo thời gian thực',
+    analogy: 'Đầu phát băng bật chế độ lặp, nối vào đài phát.',
+    role: 'Đọc MP4 theo tốc độ thực (-re), lặp vô hạn, không transcode (-c copy), đẩy lên MediaMTX.',
+    issues: [
+      { sev: 'high', p: `Mỗi vòng lặp, timestamp quay về 0. Đầu nhận có thể báo DTS không tăng đơn điệu, giật hình, hoặc hiểu nhầm là lỗi ${U}.`, s: 'Dựng thử và đọc log. Nếu có lỗi: -fflags +genpts hoặc transcode nhẹ ở publisher. Ghi lại kết quả.' },
+      { sev: 'mid', p: 'Publisher chết thì path RTSP biến mất.', s: 'Dùng chính điều này để giả lập camera hỏng khi demo (kill/pause publisher).' },
+      { sev: 'low', p: 'CPU của 32 publisher lẫn vào số đo của hệ thống.', s: 'Đo CPU theo process/container. Tách riêng phần nguồn giả lập trong report.' },
+    ],
+    port: 'ffmpeg chạy trong container nên mọi máy giống nhau. Không transcode nên không cần hardware acceleration.' },
+
+  { id: 'mtx', c: 2, r: 0, g: 'src', k: 'Nguồn', t: 'MediaMTX (RTSP server)', d: 'Đóng vai "camera IP" trong mạng',
+    analogy: 'Đài phát sóng. Ai muốn xem kênh nào thì kết nối vào kênh đó.',
+    role: 'RTSP server nhận luồng từ publisher, phát cho backend tại rtsp://host:8554/camNN.',
+    issues: [
+      { sev: 'mid', p: 'RTP qua UDP đi qua NAT của Docker dễ mất gói hoặc không tới.', s: 'Ép TCP ở cả hai phía.' },
+      { sev: 'low', p: 'MediaMTX chết thì mọi kênh mất cùng lúc.', s: 'Chấp nhận được vì là môi trường giả lập. Đây cũng là ca test reconnect hàng loạt.' },
+    ],
+    port: 'Có image Docker chính thức (bluenviron/mediamtx) và binary dựng sẵn cho Linux/macOS/Windows trên GitHub Releases.' },
+
+  { id: 'metrics', c: 3, r: 0, g: 'mon', k: 'Giám sát', t: 'Metrics collector', d: 'FPS/latency từng kênh; CPU/GPU/RAM',
+    analogy: 'Đồng hồ đo trên bảng điều khiển.',
+    role: 'Theo kênh: FPS nhận, FPS gửi theo ô, latency, frame bị bỏ. Hệ thống: CPU, RAM, GPU.',
+    issues: [
+      { sev: 'high', p: 'Đo GPU khác nhau mỗi nền tảng. NVIDIA: NVML/nvidia-smi. Intel: intel_gpu_top. macOS: powermetrics (cần sudo). Docker trên Mac: không đo được.', s: 'Adapter tự phát hiện. Không đo được thì hiện "N/A + lý do", không bịa số.' },
+      { sev: 'mid', p: 'Trong container, CPU% là của VM hoặc cgroup, khác số liệu trên host.', s: 'Báo cáo CPU của process + số core được cấp. Ghi rõ môi trường đo.' },
+      { sev: 'low', p: 'Số đo phải tái lập được cho report.', s: 'Script benchmark: N kênh × X phút, xuất CSV.' },
+    ],
+    port: 'CPU/RAM: psutil (Python) hoặc gopsutil (Go), chạy đa nền tảng. GPU: tuỳ chọn.' },
+
+  { id: 'ingest', c: 0, r: 1, g: 'data', k: 'Data plane', t: 'Worker (ffmpeg process)', d: '1 process / camera: RTSP → chuỗi JPEG',
+    analogy: 'Công nhân mở kiện hàng nén, chụp lại thành ảnh nhỏ theo nhịp FPS camera.',
+    role: 'Một process ffmpeg cho mỗi camera (ADR 0002). Kết nối RTSP, decode H.264, hạ FPS về FPS camera, thu nhỏ, nén JPEG, rồi ghi chuỗi JPEG ra stdout. Backend đọc pipe, tách từng ảnh, cập nhật last_frame_ts.',
+    issues: [
+      { sev: 'high', p: `Decode CPU 1 thread: khoảng 1/6 core cho mỗi luồng 1080p30 ${M}. 32 kênh ≈ 5.3 core, 80 kênh ≈ 13 core ${E}.`, s: 'Hardware decode khi có, CPU khi không. Scale xuống (ví dụ 640x360) ngay sau decode.' },
+      { sev: 'high', p: 'Decoder treo: socket vẫn mở nhưng không ra frame.', s: 'Health dựa trên last_frame_ts (bước 14–16). Worker là subprocess để kill được.' },
+      { sev: 'low', p: `Hardware decode (VideoToolbox, NVDEC...) giảm mạnh CPU. Trên M4, VideoToolbox tốn CPU ít hơn khoảng 7 lần ${M}.`, s: 'HOÃN: giai đoạn này mọi nơi decode bằng CPU. Đưa vào hướng cải thiện sau khi hệ thống chạy được.' },
+      { sev: 'mid', p: 'Buffer mặc định + B-frame làm tăng latency.', s: 'Cờ low-latency (-fflags nobuffer, -flags low_delay). Đo trước và sau khi bật.' },
+      { sev: 'mid', p: `RAM mỗi process ffmpeg khoảng 50 MB khi chỉ decode → 32 camera ≈ 1.6 GB ${E}.`, s: 'Đo RSS thật của từng process khi chạy đủ 32 camera và ghi vào report.' },
+      { sev: 'low', p: 'Đổi FPS camera hoặc độ phân giải phải restart ffmpeg; hình gián đoạn đến keyframe kế tiếp (lpr tới 4.17 s).', s: 'Health ghi nhận là "đang áp dụng cấu hình", không tính là sự cố.' },
+    ],
+    port: 'Decode CPU chạy mọi nơi (baseline). Docker Desktop trên macOS chạy trong VM Linux nên KHÔNG dùng được VideoToolbox; muốn dùng phải chạy native.' },
+
+  { id: 'hub', c: 1, r: 1, g: 'data', k: 'Data plane', t: 'Frame Hub', d: 'Giữ đúng 1 ảnh JPEG mới nhất mỗi camera',
+    analogy: 'Bảng tin chỉ dán tờ mới nhất. Tờ cũ bị đè.',
+    role: 'Lưu ảnh JPEG mới nhất (frame_id, t_recv) cho mỗi camera. Decode một lần, nhiều ô xem chung (fan-out).',
+    issues: [
+      { sev: 'high', p: 'Hai ô cùng xem 1 camera mà decode 2 lần sẽ nhân đôi CPU.', s: 'Decode theo camera, không theo ô.' },
+      { sev: 'mid', p: 'Người đọc chậm không được làm chậm người ghi.', s: 'Ghi đè, không chặn, không có hàng đợi.' },
+      { sev: 'low', p: `Bộ nhớ = số camera × kích thước JPEG: 32 × ~30 KB ≈ 1 MB ${E}.`, s: 'Rất nhỏ. RAM thực tế nằm ở các process ffmpeg.' },
+    ],
+    port: 'Logic thuần trong process.' },
+
+  { id: 'jpeg', c: 2, r: 1, g: 'data', k: 'Data plane', t: 'FPS limiter', d: 'Chọn ảnh theo nhịp FPS của từng ô',
+    analogy: 'Người phát tờ rơi: mỗi khách đặt nhịp nhận riêng, cứ đến lượt thì đưa tờ mới nhất.',
+    role: 'Theo nhịp 1/FPS ô của mỗi ô: lấy ảnh JPEG mới nhất trong Frame Hub, giao cho Delivery. Không nén gì: ảnh đã được ffmpeg nén sẵn.',
+    issues: [
+      { sev: 'low', p: `Thu nhỏ + nén JPEG nằm trong ffmpeg và rẻ so với decode: decode 1080p30 → 15 fps JPEG 640x360 chỉ tốn thêm ~19% CPU so với decode thuần (0.93s so với 0.78s trên clip 4.6s, 1 thread) ${M}.`, s: 'Mỗi camera nén ở một kích thước duy nhất (độ phân giải trong CRUD).' },
+      { sev: 'low', p: 'Mỗi ảnh JPEG độc lập nên bỏ bớt ảnh không làm hỏng gì.', s: 'Đổi FPS ô áp dụng nóng, gần như không tốn CPU.' },
+      { sev: 'low', p: `Băng thông: 32 ô × 15 fps × ~30 KB ≈ 14 MB/s ${E} (30 KB/ảnh ở -q:v 5 là số đo ${M}).`, s: 'Localhost ổn. Qua LAN thì giảm FPS hoặc kích thước.' },
+    ],
+    port: 'Logic thuần trong process.' },
+
+  { id: 'ws', c: 3, r: 1, g: 'data', k: 'Data plane', t: 'Delivery (WebSocket)', d: '1 kết nối / tab, ghép tất cả ô',
+    analogy: 'Một xe tải chở hàng cho cả 32 cửa hàng.',
+    role: 'Một WebSocket mỗi tab. Nhận lệnh subscribe/đổi FPS; gửi frame nhị phân, sự kiện, metrics.',
+    issues: [
+      { sev: 'high', p: 'MJPEG qua <img> HTTP/1.1 bị giới hạn 6 kết nối/host. Từ ô thứ 7 trở đi sẽ đứng hình.', s: 'Ghép tất cả ô vào 1 WebSocket.' },
+      { sev: 'high', p: 'Trình duyệt chậm làm hàng đợi gửi phình to: RAM tăng, latency tăng mãi.', s: 'Tối đa 1 frame chờ gửi mỗi ô; bận thì bỏ frame. Đếm số frame bị bỏ.' },
+      { sev: 'low', p: 'Trình duyệt reload hoặc rớt mạng.', s: 'UI tự kết nối lại và gửi lại subscribe.' },
+    ],
+    port: 'WebSocket chạy trên mọi trình duyệt hiện đại.' },
+
+  { id: 'ui', c: 4, r: 1, h: 310, g: 'ui', k: 'Trình duyệt', t: 'Web UI', d: 'Lưới video 2x2 đến 8x4; badge trạng thái; FPS, latency, uptime từng ô; chọn FPS từng ô; panel CPU/GPU/RAM; màn quản trị camera (CRUD).',
+    analogy: 'Phòng điều khiển với bức tường màn hình.',
+    role: 'Hiển thị và điều khiển. Không xử lý video, chỉ vẽ JPEG lên canvas.',
+    issues: [
+      { sev: 'mid', p: 'Blob URL cho mỗi frame không revoke sẽ rò rỉ bộ nhớ trình duyệt.', s: 'createImageBitmap + canvas, hoặc revoke URL cũ.' },
+      { sev: 'mid', p: `Latency hiển thị là latency nào ${Q}.`, s: 'Hiện theo chặng. Muốn glass-to-glass: publisher in giờ lên hình (drawtext) rồi so với giờ hiển thị.' },
+      { sev: 'low', p: 'Tab chạy nền bị giảm nhịp timer.', s: 'Đo khi tab đang hiển thị; ghi chú trong report.' },
+    ],
+    port: 'HTML/JS phục vụ từ backend. Không cần build trên máy người chấm.' },
+
+  { id: 'mgr', c: 0, r: 2, g: 'ctrl', k: 'Control plane', t: 'Stream Manager', d: 'Đảm bảo mỗi camera có đúng 1 worker',
+    analogy: 'Quản đốc: đọc sổ đăng ký, ai ngất thì thay người.',
+    role: 'Đối chiếu cấu hình mong muốn (DB) với các worker đang chạy: start / stop / restart / áp dụng config.',
+    issues: [
+      { sev: 'high', p: 'Worker là process ffmpeg (ADR 0002). Process có thể chết hoặc treo.', s: 'Chết: đọc exit code. Treo: kill. Một camera lỗi không kéo sập camera khác. Khi server tắt phải dọn hết process con, không để process mồ côi.' },
+      { sev: 'mid', p: 'Đổi config: cái nào áp dụng nóng, cái nào phải restart worker?', s: 'FPS ô: áp dụng nóng (bước 9–10). FPS camera / URL / độ phân giải: restart worker (bước 6).' },
+      { sev: 'mid', p: 'MediaMTX chết thì 32 kênh reconnect cùng lúc.', s: 'Backoff có jitter ngẫu nhiên.' },
+    ],
+    port: 'Subprocess + pipe chạy trên Linux/macOS/Windows.' },
+
+  { id: 'health', c: 1, r: 2, g: 'mon', k: 'Giám sát', t: 'Health Monitor', d: 'Watchdog theo frame + máy trạng thái',
+    analogy: 'Bảo vệ đi tuần: "3 giây không thấy ảnh ra, gọi quản đốc."',
+    role: 'CONNECTING → CONNECTED → DISCONNECTED → RECONNECTING → CONNECTED. Đếm số lần reconnect, lưu lỗi cuối, tính uptime.',
+    issues: [
+      { sev: 'high', p: `Ngưỡng T: nhỏ thì báo động giả (GOP của lpr 4.17s ${M}), lớn thì phát hiện chậm.`, s: 'T_startup > GOP max; T_running = vài lần khoảng cách frame. Đặt trong config, đo thời gian phát hiện thật.' },
+      { sev: 'mid', p: 'Kênh lên xuống liên tục (flapping).', s: 'Backoff luỹ thừa có trần + jitter. Chỉ reset bộ đếm sau khi đã ổn định.' },
+      { sev: 'mid', p: 'Vòng lặp video có làm reset uptime không?', s: 'Không. Uptime = now − lần CONNECTED gần nhất.' },
+    ],
+    port: 'Chỉ dùng đồng hồ monotonic. Không phụ thuộc nền tảng.' },
+
+  { id: 'db', c: 2, r: 2, g: 'store', k: 'Lưu trữ', t: 'SQLite', d: 'Bảng cameras, events (1 file)',
+    analogy: 'Sổ sách lưu trong ngăn kéo.',
+    role: 'Lưu cấu hình camera (trạng thái mong muốn) và lịch sử sự kiện.',
+    issues: [
+      { sev: 'low', p: 'API và Event store cùng ghi đồng thời.', s: 'Bật chế độ WAL; ghi qua 1 connection hoặc lock.' },
+      { sev: 'low', p: 'Mất dữ liệu khi container bị xoá.', s: 'Đặt file trên Docker volume.' },
+    ],
+    port: 'Không cần DB server. Chỉ là 1 file.' },
+
+  { id: 'api', c: 3, r: 2, g: 'ctrl', k: 'Control plane', t: 'Camera API (REST)', d: 'CRUD /cameras + /cameras/{id}/status',
+    analogy: 'Quầy đăng ký thiết bị.',
+    role: 'POST / GET / PUT / DELETE camera; tra trạng thái. Ghi DB rồi báo Stream Manager.',
+    issues: [
+      { sev: 'high', p: 'URL RTSP thường chứa mật khẩu (rtsp://user:pass@...).', s: 'Che mật khẩu trong mọi response, log, UI. Kiểm tra scheme rtsp://.' },
+      { sev: 'mid', p: `Độ phân giải / FPS trong CRUD là của camera gốc hay của đầu ra ${Q}?`, s: 'Đề xuất: thiết lập đầu ra (trần). Thông số gốc đọc từ stream, trả về trong status.' },
+      { sev: 'mid', p: 'Update/Delete khi stream đang chạy: race condition, worker mồ côi.', s: 'API chỉ ghi trạng thái mong muốn; Manager đối chiếu và áp dụng.' },
+    ],
+    port: 'HTTP thuần. Kiểm thử được bằng curl trên mọi máy.' },
+
+  { id: 'events', c: 1, r: 3, g: 'mon', k: 'Giám sát (bonus)', t: 'Event store + Alert', d: 'Lưu sự cố, đẩy cảnh báo',
+    analogy: 'Sổ nhật ký trực ca + chuông báo động.',
+    role: 'Ghi mỗi lần đổi trạng thái vào SQLite; đẩy lên UI; tuỳ chọn webhook.',
+    issues: [
+      { sev: 'mid', p: 'Bão cảnh báo: MediaMTX chết thì 32 cảnh báo cùng lúc.', s: 'Cooldown theo kênh; gộp theo nguyên nhân chung.' },
+      { sev: 'low', p: 'Bảng events tăng mãi.', s: 'Giới hạn thời gian lưu (hướng cải thiện).' },
+    ],
+    port: 'SQLite + WebSocket; webhook chỉ là HTTP POST.' },
+];
+
+// Helpers for anchor points on node borders
+const box = id => { const n = NODES.find(x => x.id === id); return { x: COLX[n.c], y: ROWY[n.r], w: W, h: n.h || H }; };
+const L = (id, dy = 0) => { const b = box(id); return [b.x, b.y + b.h / 2 + dy]; };
+const R = (id, dy = 0) => { const b = box(id); return [b.x + b.w, b.y + b.h / 2 + dy]; };
+const T = (id, dx = 0) => { const b = box(id); return [b.x + b.w / 2 + dx, b.y]; };
+const B = (id, dx = 0) => { const b = box(id); return [b.x + b.w / 2 + dx, b.y + b.h]; };
+
+// UI box is tall; give explicit y anchors on its left side
+const uiL = y => [COLX[4], y];
+
+// ---------- Steps (numbered edges) ----------
+// pts: polyline; badge: [x,y]. Routes stay inside the gaps between boxes.
+const STEPS = [
+  { n: 1, ph: 1, from: 'files', to: 'pub', t: 'Đọc file MP4 theo tốc độ thực',
+    pts: [R('files'), L('pub')], badge: [245, 65],
+    data: 'Gói H.264 lấy từ MP4. Không giải mã.', freq: 'Theo thời gian thực nhờ -re. Hết file thì quay về đầu (-stream_loop -1).',
+    size: `Bằng bitrate gốc: ~20 Mbps cho file 1080p ${M}`,
+    issues: [`Timestamp quay về 0 ở mỗi vòng lặp ${U}`, 'Clip ngắn (4–9 s) nên điểm nối vòng xuất hiện liên tục'] },
+  { n: 2, ph: 1, from: 'pub', to: 'mtx', t: 'Publish RTSP lên MediaMTX',
+    pts: [R('pub'), L('mtx')], badge: [495, 65],
+    data: 'RTSP ANNOUNCE + RECORD, sau đó RTP chở H.264 qua TCP.', freq: 'Liên tục.',
+    size: 'Giống bước 1 (không transcode).',
+    example: 'ffmpeg -re -stream_loop -1 -i data/b1_streaming/chair.mp4 \\\n  -c copy -f rtsp -rtsp_transport tcp rtsp://mediamtx:8554/cam01',
+    issues: ['Publisher chết thì path biến mất. Dùng điều này để giả lập camera hỏng.'] },
+
+  { n: 3, ph: 2, from: 'ui', to: 'api', t: 'Người dùng đăng ký camera (REST)',
+    pts: [uiL(465), R('api')], badge: [990, 465],
+    data: 'HTTP JSON. Đây cũng là đường đi của PUT (sửa) và DELETE (xoá).', freq: 'Khi người dùng thao tác.',
+    example: 'POST /cameras\n{"name":"Cửa chính","rtsp_url":"rtsp://mediamtx:8554/cam01","fps":15,"width":640,"height":360}\n→ 201 {"id":"cam01", ..., "status":"CONNECTING"}',
+    issues: ['Che mật khẩu trong rtsp_url ở mọi response và log', 'Kiểm tra dữ liệu đầu vào: scheme, fps > 0, kích thước hợp lệ'] },
+  { n: 4, ph: 2, from: 'api', to: 'db', t: 'Lưu cấu hình mong muốn',
+    pts: [L('api', -15), R('db', -15)], badge: [745, 450],
+    data: 'INSERT/UPDATE/DELETE trên bảng cameras.', freq: 'Mỗi lần gọi API thay đổi dữ liệu.',
+    issues: ['DB là "sự thật" về cấu hình. Worker đang chạy chỉ là trạng thái thực tế, có thể lệch.'] },
+  { n: 5, ph: 2, from: 'api', to: 'mgr', t: 'Báo Stream Manager: "camera X đã thay đổi"',
+    pts: [B('api'), [865, 555], [115, 555], B('mgr')], badge: [600, 555],
+    data: 'Tín hiệu trong process (queue/event). Manager đọc lại cấu hình từ SQLite rồi so với worker đang chạy.', freq: 'Mỗi lần thay đổi, cộng thêm vòng đối chiếu định kỳ để không bỏ lỡ tín hiệu.',
+    issues: ['Xử lý tuần tự theo camera để tránh race condition (ví dụ: xoá trong khi đang khởi động)'] },
+  { n: 6, ph: 2, from: 'mgr', to: 'ingest', t: 'Khởi động worker cho camera',
+    pts: [T('mgr', -20), B('ingest', -20)], badge: [95, 385],
+    data: 'Spawn 1 process ffmpeg. Trạng thái camera: CONNECTING.', freq: 'Khi tạo camera, đổi FPS camera / URL / độ phân giải, hoặc bật lại.',
+    example: 'ffmpeg -rtsp_transport tcp -fflags nobuffer -i rtsp://mediamtx:8554/cam01 \\\n  -vf fps=15,scale=640:360 -c:v mjpeg -q:v 5 -f image2pipe pipe:1',
+    issues: ['Mỗi camera 1 process: treo thì kill được, lỗi không lan sang camera khác (ADR 0002)', 'Decode bằng CPU ở mọi nơi; hardware decode để sau'] },
+
+  { n: 7, ph: 3, from: 'mtx', to: 'ingest', t: 'Worker kéo luồng RTSP',
+    pts: [B('mtx'), [615, 155], [115, 155], T('ingest')], badge: [365, 155],
+    data: 'Thứ tự lệnh RTSP: DESCRIBE → SETUP → PLAY. Sau đó RTP (H.264) chạy liên tục qua TCP.', freq: 'Liên tục, theo FPS nguồn (24–60 fps).',
+    size: `~20 Mbps/kênh 1080p ${M}. 80 kênh ≈ 1.6 Gbps ${E}`,
+    issues: [`Phải chờ keyframe đầu tiên mới decode được: lpr tới 4.17 s ${M}`, 'Mạng nhận vào là điểm nghẽn khi lên 80 kênh (vượt LAN 1 Gbps)'] },
+  { n: 8, ph: 3, from: 'ingest', to: 'hub', t: 'Ảnh JPEG vào Frame Hub',
+    pts: [R('ingest'), L('hub')], badge: [245, 245],
+    data: 'Chuỗi JPEG trên stdout của ffmpeg. Backend tách từng ảnh theo marker JPEG (FFD8 … FFD9), gắn frame_id và t_recv. Mỗi ảnh cũng cập nhật last_frame_ts (dùng ở bước 14).', freq: 'Theo FPS camera.',
+    size: `~30 KB/ảnh 640x360 ở -q:v 5 ${M}; 15 fps ≈ 450 KB/s/camera ${E}`,
+    issues: [`Decode + thu nhỏ + JPEG ≈ 0.2 core/camera 1080p30 (CPU) ${M}`, 'Hub ghi đè, không xếp hàng, nên bộ nhớ có giới hạn'] },
+  { n: 9, ph: 3, from: 'ui', to: 'ws', t: 'Trình duyệt subscribe ô + FPS',
+    pts: [uiL(262), R('ws', 17)], badge: [990, 262],
+    data: 'Mở 1 WebSocket cho cả tab, rồi gửi message JSON.', freq: 'Khi mở trang, thêm ô, hoặc đổi FPS.',
+    example: '{"type":"subscribe","cell":3,"camera_id":"cam01","fps":10}\n{"type":"set_fps","cell":3,"fps":5}   // đổi FPS: áp dụng ngay, không restart worker',
+    issues: ['FPS từng ô là thao tác "nóng": chỉ đổi nhịp gửi, không chạm vào decode'] },
+  { n: 10, ph: 3, from: 'ws', to: 'jpeg', t: 'Đăng ký nhịp FPS với limiter',
+    pts: [L('ws', 17), R('jpeg', 17)], badge: [745, 262],
+    data: 'Ô N cần camera X ở fps Y.', freq: 'Mỗi lần subscribe hoặc set_fps.',
+    issues: ['FPS hiệu dụng = min(Y, FPS camera, FPS nguồn)'] },
+  { n: 11, ph: 3, from: 'hub', to: 'jpeg', t: 'Lấy ảnh mới nhất theo nhịp',
+    pts: [R('hub'), L('jpeg')], badge: [495, 245],
+    data: 'Mỗi 1/FPS ô giây, limiter đọc ảnh mới nhất. frame_id không đổi thì bỏ qua.', freq: 'Theo FPS của từng ô.',
+    issues: ['Mọi ô cùng xem một camera dùng chung đúng một ảnh JPEG (cùng bytes)'] },
+  { n: 12, ph: 3, from: 'jpeg', to: 'ws', t: 'JPEG + header giao cho Delivery',
+    pts: [R('jpeg', -13), L('ws', -13)], badge: [745, 232],
+    data: 'JPEG cộng header: camera_id, frame_id, t_recv, t_sent.', freq: 'Theo FPS của từng ô.',
+    size: `~30 KB/ảnh 640x360 ở -q:v 5 ${M}`,
+    issues: ['Không nén lại ở bước này. Chỉ gắn header rồi chuyển đi.'] },
+  { n: 13, ph: 3, from: 'ws', to: 'ui', t: 'Đẩy frame lên trình duyệt',
+    pts: [R('ws', -13), uiL(232)], badge: [990, 232],
+    data: 'Message nhị phân trên WebSocket. UI vẽ lên canvas, tính FPS thực tế và latency = t_display − t_recv.', freq: 'Theo FPS của từng ô.',
+    size: `32 ô × 15 fps × 30 KB ≈ 14 MB/s ${E}`,
+    issues: ['Tối đa 1 frame chờ gửi mỗi ô; bận thì bỏ frame (backpressure)', 'Latency chỉ đúng khi server và trình duyệt chung đồng hồ (cùng máy). Khác máy thì cần đồng bộ giờ (NTP).'] },
+
+  { n: 14, ph: 4, from: 'ingest', to: 'health', t: 'Heartbeat: thời điểm frame cuối',
+    pts: [B('ingest', 75), [190, 340], [365, 340], T('health')], badge: [280, 340],
+    data: 'last_frame_ts (đồng hồ monotonic) + trạng thái process (còn sống / exit code).', freq: `Cập nhật mỗi frame; Health kiểm tra định kỳ (ví dụ mỗi 0.5 s ${Q}).`,
+    issues: ['Phân biệt process chết (có exit code) với decoder treo (process sống nhưng không ra frame)'] },
+  { n: 15, ph: 4, from: 'health', to: 'mgr', t: 'Phát hiện sự cố, yêu cầu reconnect',
+    pts: [L('health'), R('mgr')], badge: [245, 465],
+    data: 'now − last_frame_ts > T. Trạng thái CONNECTED → DISCONNECTED.', freq: 'Khi vượt ngưỡng.',
+    issues: [`T_startup > GOP max (lpr 4.17 s ${M}); T_running nhỏ hơn nhiều ${Q}`] },
+  { n: 16, ph: 4, from: 'mgr', to: 'ingest', t: 'Kill worker, chờ backoff, spawn lại',
+    pts: [T('mgr', 20), B('ingest', 20)], badge: [135, 385],
+    data: 'Kill worker cũ (kể cả khi đang treo), chờ backoff, spawn lại. Trạng thái RECONNECTING → CONNECTED khi có frame đầu tiên. reconnect_count++, uptime reset.', freq: 'Backoff 1 → 2 → 4 → … ≤ 30 s, có jitter.',
+    issues: ['Jitter để tránh 32 kênh thử lại cùng một lúc khi MediaMTX chết'] },
+  { n: 17, ph: 4, from: 'health', to: 'events', t: 'Ghi sự kiện đổi trạng thái',
+    pts: [B('health'), T('events')], badge: [365, 578],
+    data: 'Bản ghi sự kiện, lưu vào bảng events (SQLite).', freq: 'Mỗi lần đổi trạng thái.',
+    example: '{"camera_id":"cam01","from":"CONNECTED","to":"DISCONNECTED",\n "reason":"no frame for 3.0s","reconnect_count":4,"at":"2026-12-07T10:15:02Z"}',
+    issues: ['Đây là phần "ghi log số lần reconnect và trạng thái cuối" của đề + bonus lưu sự kiện'] },
+  { n: 18, ph: 4, from: 'events', to: 'ui', t: 'Đẩy cảnh báo lên UI',
+    pts: [R('events'), [1150, 645], [1150, 510]], badge: [800, 645],
+    data: 'Qua cùng WebSocket: {"type":"event",...}. Badge của ô đổi màu. Tuỳ chọn gửi webhook.', freq: 'Mỗi sự kiện (có cooldown).',
+    issues: ['Chống bão cảnh báo: cooldown theo kênh'] },
+
+  { n: 19, ph: 5, from: 'ws', to: 'metrics', t: 'Thu bộ đếm từ các chặng',
+    pts: [T('ws'), B('metrics')], badge: [865, 155],
+    data: 'FPS nhận (bước 8), FPS gửi theo ô (bước 13), frame bị bỏ, latency từng chặng. Hệ thống: CPU/RAM (psutil), GPU nếu có.', freq: 'Gom mỗi 1 s.',
+    issues: ['Mũi tên vẽ từ Delivery cho gọn; thực tế bộ đếm đến từ mọi chặng data plane', 'GPU không đo được thì trả về null + lý do'] },
+  { n: 20, ph: 5, from: 'metrics', to: 'ui', t: 'Đẩy metrics lên UI + ghi CSV',
+    pts: [R('metrics'), [1115, 65], T('ui')], badge: [1040, 65],
+    data: 'Snapshot JSON qua WebSocket; song song ghi CSV cho report.', freq: 'Mỗi 1 s.',
+    example: '{"type":"metrics","cpu":41.2,"mem_mb":812,"gpu":null,"gpu_reason":"không có adapter",\n "channels":{"cam01":{"in_fps":29.9,"latency_ms":85,"uptime_s":312}}}',
+    issues: ['Số trong ví dụ là minh hoạ, không phải số đo'] },
+];
+
+// ---------- Render ----------
+const canvas = document.getElementById('canvas');
+const SEV = { high: 'cao', mid: 'vừa', low: 'thấp' };
+const phaseColor = id => PHASES.find(p => p.id === id).color;
+
+for (const n of NODES) {
+  const b = box(n.id);
+  const el = document.createElement('div');
+  el.className = `node g-${n.g}`;
+  el.id = 'n-' + n.id;
+  el.tabIndex = 0;
+  el.setAttribute('role', 'button');
+  Object.assign(el.style, { left: b.x + 'px', top: b.y + 'px', height: b.h + 'px' });
+  const cnt = { high: 0, mid: 0, low: 0 };
+  n.issues.forEach(i => cnt[i.sev]++);
+  el.innerHTML = `<div class="k">${n.k}</div><div class="t">${n.t}</div><div class="d">${n.d}</div>
+    <div class="badges">${Object.entries(cnt).filter(([, c]) => c).map(([s, c]) => `<span class="b ${s}" title="${c} vấn đề mức ${SEV[s]}">${c}</span>`).join('')}</div>`;
+  el.onclick = () => openNode(n);
+  el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openNode(n); } };
+  canvas.appendChild(el);
+}
+
+const lines = document.getElementById('lines');
+const badges = document.getElementById('badges');
+let defs = '<defs>' + PHASES.map(p => `<marker id="m${p.id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${p.color}"/></marker>`).join('') + '</defs>';
+let lh = defs, bh = '';
+for (const s of STEPS) {
+  const c = phaseColor(s.ph);
+  lh += `<polyline class="edge" data-n="${s.n}" data-ph="${s.ph}" points="${s.pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="${c}" stroke-width="2" marker-end="url(#m${s.ph})"/>`;
+  bh += `<g class="edge" data-n="${s.n}" data-ph="${s.ph}" tabindex="0"><title>${s.n}. ${s.t}</title><circle cx="${s.badge[0]}" cy="${s.badge[1]}" r="10.5" fill="${c}" stroke="#fff" stroke-width="2"/><text x="${s.badge[0]}" y="${s.badge[1] + 4}" text-anchor="middle">${s.n}</text></g>`;
+}
+lines.innerHTML = lh;
+badges.innerHTML = bh;
+badges.querySelectorAll('g').forEach(g => {
+  g.onclick = () => openStep(+g.dataset.n);
+  g.onkeydown = e => { if (e.key === 'Enter') openStep(+g.dataset.n); };
+});
+
+// Toolbar phase filters
+const tb = document.getElementById('toolbar');
+for (const p of PHASES) {
+  const btn = document.createElement('button');
+  btn.dataset.phase = p.id;
+  btn.innerHTML = `<span class="dot" style="background:${p.color}"></span>${p.id}. ${p.name}`;
+  tb.appendChild(btn);
+}
+tb.insertAdjacentHTML('beforeend', '<span class="sep"></span><button data-panel="q1">Câu 1: Ai decode? ✓ A</button><button data-panel="env">Ma trận môi trường</button><button data-panel="open">Câu hỏi mở</button>');
+tb.querySelectorAll('[data-phase]').forEach(b => b.onclick = () => filterPhase(b.dataset.phase));
+tb.querySelectorAll('[data-panel]').forEach(b => b.onclick = () => openPanel(b.dataset.panel));
+
+// Frame path summary + step list
+const num = n => { const s = STEPS.find(x => x.n === n); return `<span class="num" style="background:${phaseColor(s.ph)}">${n}</span>`; };
+document.getElementById('framepath').innerHTML =
+  `<b>Đường đi của 1 frame:</b> file ${num(1)} publisher ${num(2)} MediaMTX ${num(7)} worker ffmpeg (decode + JPEG) ${num(8)} Frame Hub ${num(11)} FPS limiter ${num(12)} WebSocket ${num(13)} trình duyệt. &nbsp;·&nbsp; <b>Khi mất frame:</b> ${num(14)} → ${num(15)} → ${num(16)} reconnect, ${num(17)} → ${num(18)} cảnh báo.`;
+const stepsEl = document.getElementById('steps');
+for (const p of PHASES) {
+  const items = STEPS.filter(s => s.ph === p.id).map(s =>
+    `<li data-n="${s.n}">${num(s.n)}<span>${s.t}</span></li>`).join('');
+  stepsEl.insertAdjacentHTML('beforeend', `<div class="phase" style="border-top:3px solid ${p.color}"><h4>${p.id}. ${p.name}</h4><ol>${items}</ol></div>`);
+}
+stepsEl.querySelectorAll('li').forEach(li => li.onclick = () => openStep(+li.dataset.n));
+
+// ---------- Highlight ----------
+function highlight(pred, nodeIds) {
+  document.querySelectorAll('.edge').forEach(e => e.classList.toggle('dim', !pred(e)));
+  document.querySelectorAll('.node').forEach(n => n.classList.toggle('dim', nodeIds && !nodeIds.has(n.id.slice(2))));
+}
+function clearHighlight() { document.querySelectorAll('.dim').forEach(e => e.classList.remove('dim')); }
+function filterPhase(ph) {
+  tb.querySelectorAll('[data-phase]').forEach(b => b.classList.toggle('on', b.dataset.phase === String(ph)));
+  if (ph === 'all') return clearHighlight();
+  const ids = new Set(STEPS.filter(s => s.ph == ph).flatMap(s => [s.from, s.to]));
+  highlight(e => e.dataset.ph === String(ph), ids);
+}
+
+// ---------- Drawer ----------
+const drawer = document.getElementById('drawer'), dTitle = document.getElementById('dTitle'),
+      dBody = document.getElementById('dBody'), dNav = document.getElementById('dNav');
+const nodeName = id => NODES.find(n => n.id === id).t;
+let current = null;
+
+function openStep(n) {
+  const s = STEPS.find(x => x.n === n);
+  current = n;
+  highlight(e => e.dataset.n === String(n), new Set([s.from, s.to]));
+  document.querySelectorAll('.phase li').forEach(li => li.classList.toggle('active', li.dataset.n === String(n)));
+  const ph = PHASES.find(p => p.id === s.ph);
+  dTitle.innerHTML = `${num(n)} ${s.t}`;
+  dNav.innerHTML = `<button ${n === 1 ? 'disabled' : ''} id="prev">← Bước ${n - 1}</button><button ${n === STEPS.length ? 'disabled' : ''} id="next">Bước ${n + 1} →</button>`;
+  document.getElementById('prev').onclick = () => openStep(n - 1);
+  document.getElementById('next').onclick = () => openStep(n + 1);
+  dBody.innerHTML = `
+    <div class="kv" style="margin-top:12px">
+      <div>Pha</div><div>${ph.id}. ${ph.name}</div>
+      <div>Từ → Đến</div><div><a href="#" data-node="${s.from}">${nodeName(s.from)}</a> → <a href="#" data-node="${s.to}">${nodeName(s.to)}</a></div>
+      <div>Dữ liệu</div><div>${s.data}</div>
+      <div>Tần suất</div><div>${s.freq}</div>
+      ${s.size ? `<div>Kích thước</div><div>${s.size}</div>` : ''}
+    </div>
+    ${s.example ? `<h3>Ví dụ (minh hoạ)</h3><pre>${s.example.replace(/</g, '&lt;')}</pre>` : ''}
+    <h3>Vấn đề / lưu ý ở bước này</h3><ul>${s.issues.map(i => `<li>${i}</li>`).join('')}</ul>`;
+  dBody.querySelectorAll('[data-node]').forEach(a => a.onclick = e => { e.preventDefault(); openNode(NODES.find(x => x.id === a.dataset.node)); });
+  show();
+}
+
+function openNode(n) {
+  current = null;
+  const related = STEPS.filter(s => s.from === n.id || s.to === n.id);
+  highlight(e => related.some(s => String(s.n) === e.dataset.n), new Set([n.id, ...related.flatMap(s => [s.from, s.to])]));
+  document.querySelectorAll('.phase li.active').forEach(li => li.classList.remove('active'));
+  dTitle.textContent = n.t;
+  dNav.innerHTML = '';
+  dBody.innerHTML = `
+    <h3>Hình dung</h3><p>${n.analogy}</p>
+    <h3>Vai trò</h3><p>${n.role}</p>
+    <h3>Các bước đi qua ô này</h3><div>${related.map(s => `<span class="steplink" data-n="${s.n}">${num(s.n)} ${s.t}</span>`).join('<br>')}</div>
+    <h3>Vấn đề và giải pháp</h3>
+    ${n.issues.map(i => `<div class="issue ${i.sev}"><div class="p"><span class="b ${i.sev}">${SEV[i.sev]}</span> ${i.p}</div><div class="s">${i.s}</div></div>`).join('')}
+    <h3>Chạy trên nhiều máy</h3><p>${n.port}</p>`;
+  dBody.querySelectorAll('.steplink').forEach(a => a.onclick = () => openStep(+a.dataset.n));
+  show();
+}
+
+const PANELS = {
+  q1: { title: 'Câu 1: Ai decode video? (ĐÃ CHỐT: A)', html: `
+    <p>Đây là quyết định gốc. Nó quyết định 3 thứ: đổi FPS từng ô được không, phát hiện sự cố ở mức nào, và điểm nghẽn khi tăng số kênh nằm ở đâu. Sơ đồ trên trang này vẽ theo phương án A.</p>
+    <p><b>Hình dung:</b> video nén giống thùng hàng đã đóng gói. "Decode" là mở thùng ra thành từng tấm ảnh. Câu hỏi là: <i>ai mở thùng, ở đâu?</i></p>
+
+    <div class="opt rec">
+      <h4>A. Backend decode, gửi JPEG lên web (đề xuất)</h4>
+      <div class="flow">RTSP → backend decode → thu nhỏ → JPEG theo FPS từng ô → WebSocket → trình duyệt vẽ ảnh</div>
+      <p style="margin:0 0 6px;font-size:12.5px">Hình dung: backend là xưởng tự mở thùng, chụp ảnh theo nhịp từng khách đặt rồi gửi đi.</p>
+      <div class="pc">
+        <div><b class="ok">Ưu</b><ul>
+          <li>Đổi FPS từng ô dễ: chỉ là gửi thưa hay dày, không động vào decode (bước 9–11).</li>
+          <li>Thấy từng frame nên phát hiện sự cố đúng như đề định nghĩa ("không nhận được frame trong X giây"). Bắt được cả decoder treo.</li>
+          <li>Server tự đo được FPS và latency từng kênh.</li>
+          <li>Thu nhỏ ảnh trước khi gửi, nên trình duyệt chịu được 32 ô.</li>
+          <li>Report có đủ chất liệu cho các mục đề hỏi: decode, decoder treo, điểm nghẽn.</li>
+          <li>Đường CPU chạy được trên mọi máy.</li>
+        </ul></div>
+        <div><b class="no">Nhược</b><ul>
+          <li>Tốn CPU server: khoảng 1/6 core cho mỗi luồng 1080p30 ${M}. Thêm thu nhỏ + JPEG 15 fps: ~0.2 core/luồng ${M}. 32 kênh ≈ 6.5 core ${E}.</li>
+          <li>JPEG nén từng ảnh riêng, không tận dụng được P-frame, nên tốn băng thông hơn H.264 ở cùng chất lượng.</li>
+          <li>Thêm một chặng (decode → JPEG) nên latency cao hơn relay qua WebRTC.</li>
+          <li>Tự viết nhiều phần hơn: quản lý worker, Frame Hub, WebSocket.</li>
+        </ul></div>
+      </div>
+    </div>
+
+    <div class="opt">
+      <h4>B. Relay nguyên luồng, trình duyệt tự decode</h4>
+      <div class="flow">RTSP → MediaMTX chuyển sang WebRTC (hoặc HLS) → trình duyệt decode H.264</div>
+      <p style="margin:0 0 6px;font-size:12.5px">Hình dung: backend là bưu cục chuyển nguyên thùng, không mở. Người nhận (trình duyệt) tự mở.</p>
+      <div class="pc">
+        <div><b class="ok">Ưu</b><ul>
+          <li>Server gần như không tốn CPU vì không decode.</li>
+          <li>WebRTC có latency rất thấp (dưới 1 giây).</li>
+          <li>Viết ít code: MediaMTX tự xuất WebRTC/HLS.</li>
+          <li>Đây là kiến trúc thường gặp ở hệ thống nhiều người xem.</li>
+        </ul></div>
+        <div><b class="no">Nhược</b><ul>
+          <li><b>Không đổi được FPS từng ô</b> nếu không transcode. Vứt bớt gói nén thì hỏng P-frame. Chỉ giữ được keyframe, tức 1 fps hoặc 0.24 fps với lpr ${M}.</li>
+          <li>Server không thấy frame, chỉ thấy gói tin, nên không phát hiện được decoder treo ở server.</li>
+          <li>Trình duyệt phải decode 32 luồng gốc cùng lúc. Băng thông lên trình duyệt ≈ 32 × 20 Mbps ≈ 640 Mbps ${E}. Khả năng decode của trình duyệt ${U}.</li>
+          <li>WebRTC trong Docker cần cấu hình cổng UDP và ICE. fall2, lpr có B-frame, có thể không phát được qua WebRTC ${U}.</li>
+          <li>HLS thì latency cao (vài giây), không hợp để giám sát.</li>
+          <li>Mục "giải mã" trong report gần như trống.</li>
+        </ul></div>
+      </div>
+    </div>
+
+    <div class="opt">
+      <h4>C. Lai: video đi relay (B), backend decode riêng để giám sát</h4>
+      <div class="flow">Hiển thị: MediaMTX → WebRTC → trình duyệt · Song song: backend decode để theo dõi health và metrics</div>
+      <p style="margin:0 0 6px;font-size:12.5px">Hình dung: bưu cục chuyển nguyên thùng cho khách, đồng thời có một nhân viên mở thùng mẫu ra kiểm tra.</p>
+      <div class="pc">
+        <div><b class="ok">Ưu</b><ul>
+          <li>Hiển thị có latency thấp như B.</li>
+          <li>Health dựa trên frame như A.</li>
+        </ul></div>
+        <div><b class="no">Nhược</b><ul>
+          <li>Vẫn decode ở server, nên tốn CPU gần như A.</li>
+          <li><b>FPS từng ô vẫn không làm được</b>, giống B.</li>
+          <li>Hai đường song song: nhiều thứ cần vận hành, nhiều chỗ lệch nhau. Ví dụ: health báo tốt nhưng WebRTC lại hỏng.</li>
+          <li>Gộp nhược điểm của cả hai: tốn CPU như A, phức tạp như B.</li>
+        </ul></div>
+      </div>
+    </div>
+
+    <h3>Đối chiếu với yêu cầu của đề</h3>
+    <table>
+      <tr><th>Yêu cầu</th><th>A</th><th>B</th><th>C</th></tr>
+      <tr><td>Xem ≥ 4 video trên web</td><td class="ok">✓</td><td class="ok">✓</td><td class="ok">✓</td></tr>
+      <tr><td>Đổi FPS từng ô</td><td class="ok">✓ dễ</td><td class="no">✗ cần transcode</td><td class="no">✗</td></tr>
+      <tr><td>Trạng thái kết nối / mất / reconnect</td><td class="ok">✓ theo frame</td><td class="part">~ theo gói tin</td><td class="ok">✓</td></tr>
+      <tr><td>Phát hiện decoder treo</td><td class="ok">✓</td><td class="no">✗ ở server</td><td class="ok">✓</td></tr>
+      <tr><td>FPS / latency từng kênh</td><td class="ok">✓ server đo</td><td class="part">~ trình duyệt đo</td><td class="ok">✓</td></tr>
+      <tr><td>Mở rộng lên 32 kênh</td><td class="part">~ CPU server</td><td class="part">~ trình duyệt + băng thông</td><td class="part">~ cả hai</td></tr>
+      <tr><td>CPU server</td><td class="no">cao</td><td class="ok">rất thấp</td><td class="no">cao</td></tr>
+      <tr><td>Latency hiển thị</td><td class="part">thấp</td><td class="ok">rất thấp (WebRTC)</td><td class="ok">rất thấp</td></tr>
+      <tr><td>Độ phức tạp</td><td class="part">vừa</td><td class="ok">thấp</td><td class="no">cao</td></tr>
+      <tr><td>Chạy trên nhiều máy</td><td class="ok">✓ đường CPU</td><td class="part">~ cấu hình UDP/ICE</td><td class="part">~</td></tr>
+      <tr><td>Chất liệu cho report</td><td class="ok">đầy đủ</td><td class="no">thiếu mục decode</td><td class="part">vừa</td></tr>
+    </table>
+
+    <h3>Kết luận đề xuất</h3>
+    <ul>
+      <li><b>Chọn A.</b> Chỉ A đáp ứng trọn "FPS từng ô" và "sự cố = không nhận frame" mà không cần transcode.</li>
+      <li>Nhược điểm CPU của A không cần giấu. Đo nó, rồi dùng chính số đo đó để trả lời câu "điểm nghẽn đầu tiên khi lên 80 kênh".</li>
+      <li>Giảm nhược điểm: thu nhỏ ngay sau decode, dùng hardware decode khi có, decode mỗi camera một lần.</li>
+      <li>Report nên nhắc B như hướng mở rộng: production có nhiều người xem và không cần FPS từng ô thì relay rẻ hơn.</li>
+    </ul>` },
+  env: { title: 'Ma trận môi trường', html: `
+    <p>Nguyên tắc: <b>một đường baseline chạy chắc chắn ở mọi nơi</b> (Docker Compose, decode bằng CPU). Hardware acceleration và đo GPU là <b>tối ưu tuỳ chọn, tự phát hiện</b>, không bao giờ là điều kiện để hệ thống chạy được.</p>
+    <table>
+      <tr><th>Môi trường</th><th>Decode</th><th>Đo GPU</th><th>Ghi chú</th></tr>
+      <tr><td>Linux + Docker (CPU)</td><td>CPU</td><td>N/A</td><td>Baseline cho người chấm.</td></tr>
+      <tr><td>Linux + NVIDIA</td><td>NVDEC (cuda) nếu ffmpeg build có hỗ trợ</td><td>NVML / nvidia-smi</td><td>Cần NVIDIA Container Toolkit + driver.</td></tr>
+      <tr><td>Linux + Intel/AMD iGPU</td><td>VAAPI / QSV</td><td>intel_gpu_top (Intel)</td><td>Cần chuyển /dev/dri vào container.</td></tr>
+      <tr><td>macOS + Docker Desktop</td><td><b>Chỉ CPU</b></td><td>N/A</td><td>Container chạy trong VM Linux, không dùng được VideoToolbox.</td></tr>
+      <tr><td>macOS native</td><td>VideoToolbox / CPU</td><td>powermetrics (cần sudo)</td><td>Máy bạn (M4): VideoToolbox tốn CPU ít hơn khoảng 7 lần ${M}.</td></tr>
+      <tr><td>Windows (Docker Desktop / WSL2)</td><td>CPU. NVIDIA có thể dùng qua CUDA trên WSL2</td><td>nvidia-smi nếu có</td><td>Nên chạy bằng Docker.</td></tr>
+    </table>
+    <h3>Hệ quả thiết kế</h3>
+    <ul>
+      <li><b>Đã chốt (giai đoạn 1):</b> decode bằng CPU ở mọi nơi, chạy bằng Docker. Panel GPU hiện N/A. Hardware decode và đo GPU để sau.</li>
+      <li>GPU metrics là tuỳ chọn. Không có thì hiện "N/A (lý do)".</li>
+      <li>README có 2 cách chạy: <code>docker compose up</code> (mặc định) và native (để dùng hardware decode).</li>
+      <li>Docker image phải build được cho cả amd64 và arm64.</li>
+    </ul>` },
+  open: { title: 'Câu hỏi mở', html: `
+    <ol>
+      <li><s>Chốt phương án A (backend decode)?</s> <b>Đã chốt: A</b> (xem docs/adr/0001).</li>
+      <li><s>FPS ô và FPS camera</s> <b>Đã chốt:</b> FPS ô thực tế = min(FPS ô, FPS camera); 1 camera xem được ở nhiều ô; decode 1 lần (xem CONTEXT.md).</li>
+      <li><s>Độ phân giải / FPS trong CRUD là thông số gốc hay đầu ra?</s> <b>Đã chốt:</b> là đầu ra (FPS camera, kích thước JPEG).</li>
+      <li><s>Worker là subprocess ffmpeg hay thread + thư viện?</s> <b>Đã chốt:</b> mỗi camera 1 process ffmpeg xuất chuỗi JPEG (xem docs/adr/0002).</li>
+      <li><s>Ngôn ngữ backend: Python / Go / Node?</s> <b>Đã chốt:</b> Python + FastAPI (asyncio).</li>
+      <li><s>Định nghĩa latency</s> <b>Đã chốt:</b> UI hiện Trễ hệ thống (t_display − t_recv); report đo thêm Trễ toàn trình bằng camera đo đạc có in giờ (cần drawtext, máy native hiện không có).</li>
+      <li><s>Ngưỡng và thông số backoff</s> <b>Đã chốt:</b> T_startup 10 s; T_run = max(3 s, 5/FPS camera); backoff 1→30 s ±20%, reset sau 30 s ổn định; 5 trạng thái (xem CONTEXT.md).</li>
+      <li><s>Phạm vi demo</s> <b>Đã chốt:</b> demo thật 32 camera; benchmark 4 → 8 → 16 → 32 → 48 → 64 (2 phút/mức, 13 file 1080p30), chỉ trong Docker decode bằng CPU; tách CPU của nguồn giả lập; 80+ là ngoại suy có căn cứ.</li>
+    </ol>` },
+};
+function openPanel(k) {
+  current = null; clearHighlight();
+  dTitle.textContent = PANELS[k].title; dNav.innerHTML = ''; dBody.innerHTML = PANELS[k].html; show();
+}
+function show() { drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); drawer.scrollTop = 0; }
+function hide() { drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); current = null; clearHighlight(); filterPhase('all'); document.querySelectorAll('.phase li.active').forEach(li => li.classList.remove('active')); }
+document.getElementById('dClose').onclick = hide;
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') hide();
+  if (current && e.key === 'ArrowRight' && current < STEPS.length) openStep(current + 1);
+  if (current && e.key === 'ArrowLeft' && current > 1) openStep(current - 1);
+});
+</script>
+</body>
+</html>
