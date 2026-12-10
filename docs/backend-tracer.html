@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Issue 02 – Tracer bullet backend hoạt động thế nào</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1c2330; --muted: #5b6577; --line: #d5dae3;
+    --host: #6b7a99; --pub: #2f6fde; --mtx: #7b5cd6; --con: #2f9e6e; --hot: #d9822b; --bad: #c43d3d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 1180px; margin: 0 auto; padding: 18px 24px 60px; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 30px 0 8px; }
+  p.sub { color: var(--muted); margin: 0 0 6px; }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: #eef1f6; padding: 1px 4px; border-radius: 4px; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: #1c2330; color: #e6e9ef; padding: 10px 12px; border-radius: 8px; overflow-x: auto; margin: 8px 0; }
+  .box { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .tldr { border-left: 4px solid var(--pub); }
+
+  /* Diagram */
+  .diagram { position: relative; display: grid; grid-template-columns: 1fr 1.35fr 1fr 1fr; gap: 34px; margin-top: 10px; }
+  .lane { border: 1px dashed var(--line); border-radius: 12px; padding: 8px 10px 10px; background: rgba(255,255,255,.55); }
+  .lane > .lt { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px; }
+  .lane.host > .lt { color: var(--host); } .lane.pub > .lt { color: var(--pub); }
+  .lane.mtx > .lt { color: var(--mtx); } .lane.con > .lt { color: var(--con); }
+  .node { position: relative; z-index: 1; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; margin-bottom: 8px; cursor: pointer; transition: border-color .15s, box-shadow .15s, opacity .2s, transform .15s; }
+  .node:last-child { margin-bottom: 0; }
+  .node:hover { border-color: var(--pub); }
+  .node .t { font-weight: 600; font-size: 13px; }
+  .node .d { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .lane.host .node { border-left: 3px solid var(--host); } .lane.pub .node { border-left: 3px solid var(--pub); }
+  .lane.mtx .node { border-left: 3px solid var(--mtx); } .lane.con .node { border-left: 3px solid var(--con); }
+  .node.future { border-style: dashed; }
+  .node.sel { outline: 2px solid var(--pub); }
+  .diagram.playing .node { opacity: .35; }
+  .diagram.playing .node.on { opacity: 1; box-shadow: 0 0 0 3px rgba(217,130,43,.35); transform: translateY(-1px); }
+  .diagram.playing .node.on.err { box-shadow: 0 0 0 3px rgba(196,61,61,.35); }
+  svg#arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
+  .sub-loop { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+  .sub-loop span { font: 10.5px ui-monospace, Menlo, monospace; background: #eef3fd; color: var(--pub); border-radius: 4px; padding: 0 4px; }
+  .sub-loop.m span { background: #f1edfc; color: var(--mtx); }
+
+  /* Scenario player */
+  .scen-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0 8px; }
+  .scen-tabs button, .ctrl button { border: 1px solid var(--line); background: var(--card); border-radius: 6px; padding: 5px 11px; cursor: pointer; font: inherit; font-size: 13px; }
+  .scen-tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .player { display: grid; grid-template-columns: 1fr 300px; gap: 14px; }
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps li { display: grid; grid-template-columns: 26px 1fr; gap: 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+  .steps li:hover { background: #f1f3f7; }
+  .steps li.cur { background: #fdf3e7; }
+  .steps li.cur.err { background: #fbecec; }
+  .steps .n { width: 22px; height: 22px; border-radius: 50%; background: var(--muted); color: #fff; font-size: 11.5px; font-weight: 700; display: grid; place-items: center; }
+  .steps li.cur .n { background: var(--hot); } .steps li.cur.err .n { background: var(--bad); }
+  .steps .st { font-weight: 600; font-size: 13px; }
+  .steps .sd { font-size: 12.5px; color: var(--muted); }
+  .ctrl { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
+  .ctrl .hint { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .why h3 { font-size: 13px; margin: 0 0 4px; }
+  .why p { margin: 0 0 8px; font-size: 13px; }
+
+  /* Drawer */
+  #drawer { position: fixed; top: 0; right: 0; width: min(460px, 100vw); height: 100vh; background: var(--card); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0,0,0,.08); padding: 18px 20px; overflow-y: auto; transform: translateX(100%); transition: transform .2s; z-index: 10; }
+  #drawer.open { transform: none; }
+  #drawer h3 { margin: 0 0 2px; font-size: 17px; }
+  #drawer .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  #drawer .close { position: absolute; top: 12px; right: 14px; border: 0; background: none; font-size: 20px; cursor: pointer; color: var(--muted); }
+  #drawer h4 { font-size: 13px; margin: 14px 0 4px; }
+  #drawer p, #drawer li { font-size: 13px; }
+  #drawer ul { padding-left: 18px; margin: 4px 0; }
+
+  /* Tables / mapping */
+  table { border-collapse: collapse; width: 100%; font-size: 13px; background: var(--card); }
+  th, td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+  th { background: #eef1f6; font-weight: 600; }
+  .flags td:first-child { white-space: nowrap; }
+  .mapctl { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; font-size: 13px; }
+  .mapctl input[type=text] { width: 260px; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; }
+  .grid-cams { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+  .cam { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; font-size: 12.5px; }
+  .cam b { font-family: ui-monospace, Menlo, monospace; }
+  .cam.rep { background: #f7f3ec; }
+  .maperr { color: var(--bad); font-size: 13px; margin-top: 6px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .ok { color: #2f9e6e; font-weight: 700; }
+  @media (max-width: 900px) { .diagram { grid-template-columns: 1fr 1fr; } .player, .two { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<style>
+  .lane.core > .lt { color: var(--mtx); } .lane.core .node { border-left: 3px solid var(--mtx); }
+  .lane.ext > .lt { color: var(--con); } .lane.ext .node { border-left: 3px solid var(--con); }
+  .lane.api > .lt { color: var(--pub); } .lane.api .node { border-left: 3px solid var(--pub); }
+  .lane.cli > .lt { color: var(--host); } .lane.cli .node { border-left: 3px solid var(--host); }
+  .diagram { grid-template-columns: 0.9fr 1fr 1.2fr 1fr; }
+  .bytes { display: flex; flex-wrap: wrap; gap: 3px 0; font: 11.5px ui-monospace, Menlo, monospace; margin: 6px 0; }
+  .byte { padding: 2px 4px; border: 1px solid transparent; }
+  .byte.j { color: #888; } .byte.a { background: #e6eefc; } .byte.b { background: #efe9fc; } .byte.c { background: #e5f4ec; }
+  .byte.mk { font-weight: 700; }
+  .byte.read { opacity: .35; }
+  .byte.chunkstart { border-left: 2px solid var(--hot); margin-left: 6px; }
+  .byte.next { outline: 2px solid var(--hot); }
+  .lbl { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .out { display: flex; gap: 6px; flex-wrap: wrap; min-height: 26px; }
+  .out span { font: 11.5px ui-monospace, Menlo, monospace; border-radius: 5px; padding: 2px 6px; }
+  .cmd { font: 12.5px/1.9 ui-monospace, Menlo, monospace; background: #1c2330; color: #e6e9ef; padding: 10px 12px; border-radius: 8px; }
+  .cmd span { border-radius: 4px; padding: 1px 3px; cursor: help; }
+  .cmd .s-in { background: #2f4a7a; } .cmd .s-prof { background: #7a4a2f; } .cmd .s-vf { background: #4a2f7a; }
+  .cmd .s-enc { background: #2f6a4f; } .cmd .s-out { background: #6a2f4a; }
+  .form { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; font-size: 13px; margin-bottom: 8px; }
+  .form input, .form select { font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; }
+  .form input[type=number] { width: 72px; }
+  .warn { border-left: 4px solid var(--bad); }
+  td > span[style] { white-space: nowrap; }
+  .flows { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 8px; align-items: start; }
+  .flow { background: rgba(255,255,255,.55); border: 1px dashed var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; align-items: stretch; }
+  .fh { font-weight: 700; font-size: 13.5px; color: var(--c); border-bottom: 2px solid var(--c); padding-bottom: 4px; margin-bottom: 8px; }
+  .fh span { font-weight: 400; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  .fs { background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--mtx); border-radius: 8px; padding: 6px 9px; cursor: pointer; }
+  .fs:hover { border-color: var(--pub); }
+  .fs.ext { border-left-color: var(--con); } .fs.glue { border-left-color: var(--hot); background: #fdf6ec; }
+  .fs .ff { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .fs .fn { font: 600 12.5px ui-monospace, Menlo, monospace; }
+  .fs .fx { font-size: 11.5px; color: var(--muted); }
+  .fa { position: relative; text-align: center; font: 11px ui-monospace, Menlo, monospace; color: #8a4d0f; padding: 6px 0 10px; }
+  .fa::before { content: ""; display: block; width: 2px; height: 10px; background: var(--hot); margin: 0 auto 3px; }
+  .fa::after { content: "▼"; display: block; color: var(--hot); font-size: 10px; line-height: 1; }
+  .fend { text-align: center; font-size: 12.5px; background: #eef1f6; border-radius: 8px; padding: 6px; }
+  .meet { margin-top: 12px; font-size: 12.5px; background: #fdf3e7; border-radius: 8px; padding: 8px 10px; }
+  @media (max-width: 900px) { .flows { grid-template-columns: 1fr; } }
+</style>
+<main>
+  <h1>Issue 02: Tracer bullet backend hoạt động thế nào</h1>
+  <p class="sub">Bấm vào từng ô để xem chi tiết. Chọn kịch bản rồi bấm ← → để đi qua từng bước.</p>
+
+  <div class="box tldr">
+    <b>Một câu:</b> <code>POST /cameras</code> lưu camera vào SQLite và chạy ngay <b>một process ffmpeg</b> cho camera đó.
+    ffmpeg đọc RTSP, giải mã, hạ FPS, thu nhỏ rồi ghi một chuỗi JPEG liên tục ra stdout.
+    Backend <b>không đụng tới pixel</b>: nó chỉ cắt dòng byte thành từng ảnh (theo marker <code>FF D8</code> … <code>FF D9</code>) và giữ <b>ảnh mới nhất</b> trong Frame Hub.
+    <code>GET /cameras/{id}/snapshot.jpg</code> trả về đúng ảnh đó.
+  </div>
+
+  <h2>0. Luồng dữ liệu, đọc từ trên xuống</h2>
+  <p class="sub">Chỉ có <b>3 luồng</b>. Mỗi ô là một hàm thật trong code (file · hàm). Chữ trên mũi tên là <b>dữ liệu được truyền đi</b>. Bấm vào ô để xem đoạn code.</p>
+  <div class="flows">
+    <div class="flow">
+      <div class="fh" style="--c: var(--pub)">A. Đăng ký <span>chạy 1 lần / camera</span></div>
+      <div class="fs" data-code="a1"><div class="ff">bên ngoài</div><div class="fn">curl POST /cameras</div></div>
+      <div class="fa">JSON {name, url, fps, width, height}</div>
+      <div class="fs" data-code="a2"><div class="ff">app.py</div><div class="fn">create_camera(body)</div></div>
+      <div class="fa">name, url, fps, width, height</div>
+      <div class="fs" data-code="a3"><div class="ff">registry.py</div><div class="fn">Registry.create()</div><div class="fx">INSERT vào cameras.db</div></div>
+      <div class="fa">Camera(id=1, url=…, fps=15, …)</div>
+      <div class="fs" data-code="a4"><div class="ff">app.py</div><div class="fn">start_worker(camera)</div><div class="fx">tạo hàm on_frame gắn với camera.id</div></div>
+      <div class="fa">Camera</div>
+      <div class="fs" data-code="a5"><div class="ff">command.py</div><div class="fn">build_command(camera)</div></div>
+      <div class="fa">["ffmpeg", "-rtsp_transport", "tcp", …, "-"]</div>
+      <div class="fs" data-code="a6"><div class="ff">worker.py</div><div class="fn">Worker(args, on_frame).start()</div><div class="fx">sinh process ffmpeg, mở task đọc</div></div>
+      <div class="fa">→ luồng B bắt đầu chạy nền</div>
+      <div class="fend">trả 201 + bản ghi camera</div>
+    </div>
+    <div class="flow">
+      <div class="fh" style="--c: var(--hot)">B. Ảnh chảy vào <span>chạy liên tục, 15 lần / giây</span></div>
+      <div class="fs ext" data-code="b1"><div class="ff">MediaMTX</div><div class="fn">rtsp://mediamtx:8554/cam01</div></div>
+      <div class="fa">gói H.264 qua TCP</div>
+      <div class="fs ext" data-code="b2"><div class="ff">process ffmpeg</div><div class="fn">decode → fps → scale → mjpeg</div></div>
+      <div class="fa">pipe stdout: JPEG nối liền nhau</div>
+      <div class="fs" data-code="b3"><div class="ff">worker.py</div><div class="fn">Worker._run()</div><div class="fx">stdout.read(65536)</div></div>
+      <div class="fa">chunk: bytes (≤ 64 KB, cắt bất kỳ)</div>
+      <div class="fs" data-code="b4"><div class="ff">jpeg.py</div><div class="fn">JpegSplitter.feed(chunk)</div></div>
+      <div class="fa">list[bytes]: 0..n ảnh nguyên vẹn</div>
+      <div class="fs" data-code="b5"><div class="ff">worker.py</div><div class="fn">Worker._run()</div><div class="fx">frame_id += 1; t_recv = time.time()</div></div>
+      <div class="fa">on_frame(jpeg, frame_id, t_recv)</div>
+      <div class="fs glue" data-code="b6"><div class="ff">app.py · hàm tạo ở bước A4</div><div class="fn">on_frame(...)</div><div class="fx">“keo dán”: biết camera.id và hub</div></div>
+      <div class="fa">camera_id, Frame(jpeg, frame_id, t_recv)</div>
+      <div class="fs" data-code="b7"><div class="ff">hub.py</div><div class="fn">FrameHub.put()</div><div class="fx">_latest[1] = Frame (ghi đè)</div></div>
+    </div>
+    <div class="flow">
+      <div class="fh" style="--c: var(--con)">C. Đọc ảnh <span>mỗi lần có người hỏi</span></div>
+      <div class="fs" data-code="c1"><div class="ff">bên ngoài</div><div class="fn">curl GET /cameras/1/snapshot.jpg</div></div>
+      <div class="fa">camera_id = 1</div>
+      <div class="fs" data-code="c2"><div class="ff">app.py</div><div class="fn">snapshot(camera_id)</div></div>
+      <div class="fa">camera_id</div>
+      <div class="fs" data-code="c3"><div class="ff">hub.py</div><div class="fn">FrameHub.latest()</div><div class="fx">đọc _latest[1]</div></div>
+      <div class="fa">Frame, hoặc None</div>
+      <div class="fend">200 image/jpeg = frame.jpeg<br>hoặc 404 “no frame yet”</div>
+      <div class="meet"><b>B và C không gọi nhau.</b> Chúng chỉ gặp nhau ở <code>FrameHub._latest</code>: B ghi, C đọc. Nhờ vậy người xem chậm không làm chậm ffmpeg, và ffmpeg chết không làm treo request.</div>
+    </div>
+  </div>
+
+  <div class="box" style="margin-top:12px">
+    <b>Ai giữ cái gì</b> (tạo ra một lần trong <code>create_app()</code>, sống suốt đời server):
+<pre style="margin-bottom:0">create_app()
+├── registry  = Registry(db_path)     # bảng cameras trong SQLite
+├── hub       = FrameHub()            # {camera_id: Frame mới nhất}
+├── workers   = {}                    # {camera_id: Worker}
+│     └── Worker                      # mỗi camera một cái
+│           ├── process ffmpeg        # chương trình ngoài, nói chuyện qua pipe
+│           ├── JpegSplitter          # bộ đệm byte riêng của camera này
+│           └── on_frame  ──────────► hub.put(camera.id, …)   # closure: nối Worker với Hub
+└── lifespan: lúc bật chạy start_worker() cho mọi camera trong registry; lúc tắt gọi worker.stop()</pre>
+    <p class="sub" style="margin:6px 0 0">Worker <b>không biết</b> Hub, camera hay RTSP là gì; nó chỉ chạy một danh sách tham số và gọi lại <code>on_frame</code>. Hàm <code>on_frame</code> do <code>app.py</code> tạo ra mới là chỗ nối hai đầu. Nhờ đó test có thể đưa cho Worker một hàm khác (ví dụ ghi ảnh vào list) mà không cần app.</p>
+  </div>
+
+  <h2>1. Các thành phần</h2>
+  <div class="diagram" id="diagram">
+    <svg id="arrows"><defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d9822b"/></marker>
+      <marker id="ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c43d3d"/></marker>
+    </defs></svg>
+    <div class="lane cli"><div class="lt">Bên gọi</div>
+      <div class="node" data-id="client"><div class="t">curl / trình duyệt</div><div class="d">gọi API ở localhost:8000</div></div>
+      <div class="node" data-id="tapi"><div class="t">pytest tests/backend</div><div class="d">app chạy trong process test, nguồn testsrc</div></div>
+      <div class="node" data-id="tcompose"><div class="t">pytest tests/compose</div><div class="d">stack Docker thật, RTSP thật</div></div>
+    </div>
+    <div class="lane api"><div class="lt">Backend: API (app.py)</div>
+      <div class="node" data-id="post"><div class="t">POST /cameras</div><div class="d">lưu camera, chạy worker, trả 201</div></div>
+      <div class="node" data-id="snap"><div class="t">GET /cameras/{id}/snapshot.jpg</div><div class="d">ảnh mới nhất, hoặc 404</div></div>
+      <div class="node" data-id="life"><div class="t">lifespan</div><div class="d">khởi động: chạy worker cho camera đã lưu; tắt: dừng hết</div></div>
+    </div>
+    <div class="lane core"><div class="lt">Backend: lõi</div>
+      <div class="node" data-id="registry"><div class="t">Registry</div><div class="d">create(), list() trên SQLite</div></div>
+      <div class="node" data-id="builder"><div class="t">Command Builder + Profile</div><div class="d">build_command(camera, CPU) → list tham số ffmpeg</div></div>
+      <div class="node" data-id="worker"><div class="t">Worker</div><div class="d">chạy ffmpeg, đọc stdout/stderr, đánh số ảnh</div></div>
+      <div class="node" data-id="splitter"><div class="t">JpegSplitter</div><div class="d">đoạn byte bất kỳ → ảnh JPEG nguyên vẹn</div></div>
+      <div class="node" data-id="hub"><div class="t">Frame Hub</div><div class="d">1 ảnh mới nhất mỗi camera, ghi đè</div></div>
+    </div>
+    <div class="lane ext"><div class="lt">Ngoài Python</div>
+      <div class="node" data-id="db"><div class="t">cameras.db</div><div class="d">SQLite WAL, volume backend-data</div></div>
+      <div class="node" data-id="ffmpeg"><div class="t">ffmpeg (1 / camera)</div><div class="d">RTSP → decode → fps → scale → MJPEG → stdout</div></div>
+      <div class="node" data-id="mtx"><div class="t">MediaMTX /camNN</div><div class="d">nguồn giả lập của issue 01</div></div>
+    </div>
+  </div>
+
+  <h2>2. Kịch bản từng bước</h2>
+  <div class="scen-tabs" id="tabs"></div>
+  <div class="player">
+    <div class="box">
+      <ol class="steps" id="steps"></ol>
+      <div class="ctrl"><button id="prev">←</button><button id="next">→</button><button id="stop">Bỏ tô sáng</button><span class="hint">phím ← → cũng được</span></div>
+    </div>
+    <div class="box why" id="why"></div>
+  </div>
+
+  <h2>3. JpegSplitter: cắt dòng byte thành ảnh</h2>
+  <div class="box">
+    <p class="sub" style="margin-top:0">ffmpeg ghi các JPEG nối liền nhau vào pipe. Worker đọc mỗi lần tối đa 64 KB, nên ranh giới các lần đọc <b>không trùng</b> ranh giới ảnh. Ở đây mỗi ảnh chỉ dài vài byte để dễ nhìn. Vạch cam là chỗ bắt đầu một lần đọc.</p>
+    <div class="form">
+      <label>Mỗi lần đọc <input type="range" id="csize" min="1" max="12" value="4"> <b id="csizev">4</b> byte</label>
+      <button id="feed">Đọc đoạn tiếp</button><button id="feedall">Đọc hết</button><button id="reset">Làm lại</button>
+    </div>
+    <div class="lbl">Dòng byte từ stdout của ffmpeg (xám = rác trước SOI; mỗi màu là một ảnh)</div>
+    <div class="bytes" id="stream"></div>
+    <div class="lbl">Bộ đệm bên trong splitter (byte chưa thành ảnh)</div>
+    <div class="bytes" id="buf"></div>
+    <div class="lbl">Ảnh đã trả về từ <code>feed()</code> → Worker gán frame_id, t_recv → Frame Hub</div>
+    <div class="out" id="out"></div>
+    <p class="sub" id="note"></p>
+  </div>
+
+  <h2>4. Command Builder: dòng lệnh ffmpeg được dựng thế nào</h2>
+  <div class="box">
+    <div class="form">
+      <label>URL <input id="curl" value="rtsp://mediamtx:8554/cam01" style="width:240px"></label>
+      <label>FPS camera <input type="number" id="cfps" value="15"></label>
+      <label>width <input type="number" id="cw" value="640"></label>
+      <label>height <input type="number" id="ch" value="360"></label>
+      <label>Profile <select id="cprof"><option value="cpu">cpu (đang dùng)</option><option value="demo">ví dụ GPU (chỉ minh hoạ, chưa có)</option></select></label>
+    </div>
+    <div class="cmd" id="cmd"></div>
+    <table style="margin-top:10px">
+      <tr><th>Màu</th><th>Phần</th><th>Vì sao</th></tr>
+      <tr><td><span style="background:#2f4a7a;color:#fff;padding:0 6px;border-radius:4px">đầu vào</span></td><td><code>-rtsp_transport tcp -fflags nobuffer -i URL</code></td><td>RTSP qua TCP để không mất gói. <code>nobuffer</code> giảm độ trễ khi mở luồng.</td></tr>
+      <tr><td><span style="background:#7a4a2f;color:#fff;padding:0 6px;border-radius:4px">profile</span></td><td><code>Profile.input_args</code>, <code>Profile.pre_filters</code></td><td>Chỗ duy nhất phần cứng giải mã (VAAPI, CUDA…) chen vào về sau. Profile <code>cpu</code> để trống cả hai.</td></tr>
+      <tr><td><span style="background:#4a2f7a;color:#fff;padding:0 6px;border-radius:4px">filter</span></td><td><code>fps=…, scale=W:H:out_range=full, format=yuv420p</code></td><td>Hạ về FPS camera trước để không tốn công thu nhỏ ảnh sẽ bị bỏ. Chuyển sang full range vì JPEG luôn là full range.</td></tr>
+      <tr><td><span style="background:#2f6a4f;color:#fff;padding:0 6px;border-radius:4px">mã hoá</span></td><td><code>-c:v mjpeg -q:v 5 -color_range pc -strict -1</code></td><td>Mỗi ảnh là một JPEG độc lập (~30 KB ở 640x360). Hai cờ cuối thay cho định dạng <code>yuvj420p</code> đã lỗi thời, nhờ đó hết cảnh báo <code>deprecated pixel format</code>.</td></tr>
+      <tr><td><span style="background:#6a2f4a;color:#fff;padding:0 6px;border-radius:4px">đầu ra</span></td><td><code>-f image2pipe -</code></td><td>Ghi JPEG nối liền ra stdout. Log đi stderr, nên hai luồng không lẫn vào nhau.</td></tr>
+    </table>
+  </div>
+
+  <h2>5. Test nào kiểm tra điều gì</h2>
+  <table>
+    <tr><th>File</th><th>Hành vi</th><th>Cách kiểm tra</th></tr>
+    <tr><td><code>tests/backend/test_api.py</code></td><td>POST trả 201 → snapshot là JPEG đúng 640x360; hai snapshot cách 1 s khác nhau; camera còn sau restart; tắt app không còn ffmpeg con.</td><td>TestClient + ffmpeg thật với nguồn <code>testsrc</code> (app nhận hàm dựng lệnh qua tham số <code>command</code>). Đếm process con bằng <code>pgrep -P</code>.</td></tr>
+    <tr><td><code>tests/backend/test_jpeg.py</code></td><td>Ảnh bị cắt qua nhiều đoạn (kể cả cắt giữa marker), nhiều ảnh trong một đoạn, rác trước SOI, ảnh dở dang được giữ lại.</td><td>Unit test thuần, không I/O.</td></tr>
+    <tr><td><code>tests/backend/test_command.py</code></td><td>Profile cpu sinh đúng tham số; cpu là mặc định; profile khác chèn tham số đúng chỗ.</td><td>Unit test thuần.</td></tr>
+    <tr><td><code>tests/backend/test_worker.py</code></td><td>Ảnh đến đúng nhịp 10 fps, frame_id tăng từ 1; kill thì <code>on_exit</code> nhận <code>-9</code> đúng một lần; lỗi kết nối thì có dòng stderr cuối.</td><td>ffmpeg thật, <code>testsrc</code>.</td></tr>
+    <tr><td><code>tests/compose/test_backend.py</code></td><td>Camera RTSP thật cho snapshot đúng độ phân giải, hai ảnh khác nhau, còn sau <code>restart backend</code>; lệnh dựng ra chạy với cam01 mà stderr rỗng.</td><td>Docker Compose, cổng 18000.</td></tr>
+  </table>
+  <p class="sub">Mỗi test qua ngay lần đầu đều đã được kiểm chứng bằng cách cố tình làm hỏng code (bỏ dừng worker, bỏ <code>on_exit</code>, bỏ phần sửa pixel format, phá splitter) và thấy test fail.</p>
+
+  <h2>6. Chưa làm ở issue này</h2>
+  <div class="box warn">
+    <ul style="margin:0;padding-left:18px">
+      <li><b>Không tự kết nối lại.</b> ffmpeg chết thì camera chết luôn, và snapshot vẫn trả <b>ảnh cuối cùng cũ</b> (xem kịch bản “ffmpeg chết”). Issue #07 thêm Supervisor để phát hiện và kết nối lại.</li>
+      <li><b>Chưa kiểm tra dữ liệu vào, chưa che mật khẩu RTSP.</b> Chỉ có kiểm tra kiểu của pydantic. Issue #04.</li>
+      <li><b>stderr của ffmpeg chưa được ghi ra log backend</b>, chỉ được giữ 20 dòng cuối cho <code>on_exit</code>.</li>
+      <li><b>Chưa chọn profile theo môi trường.</b> Luôn dùng <code>cpu</code>. Issue #09 (Platform Probe).</li>
+    </ul>
+  </div>
+</main>
+
+<aside id="drawer"><button class="close" id="dclose" aria-label="Đóng">×</button><div id="dbody"></div></aside>
+<script>
+const NODES = {
+  client: { k: "Bên gọi", t: "curl / trình duyệt", html: `
+<pre>curl -X POST localhost:8000/cameras -H 'Content-Type: application/json' \\
+  -d '{"name":"cam01","url":"rtsp://mediamtx:8554/cam01","fps":15,"width":640,"height":360}'
+curl -o snap.jpg localhost:8000/cameras/1/snapshot.jpg</pre>
+    <p>URL RTSP là địa chỉ <b>nhìn từ container backend</b> (<code>mediamtx:8554</code>), không phải <code>localhost</code> của máy host.</p>
+    <p><code>/docs</code> có trang thử API tự sinh của FastAPI.</p>` },
+  tapi: { k: "Bên gọi", t: "pytest tests/backend", html: `
+    <p>Chạy app trong chính process test bằng <code>TestClient</code>, với file SQLite tạm.</p>
+    <h4>Mẹo: thay nguồn, giữ nguyên phần còn lại</h4>
+    <p><code>create_app(db, command=pattern_command)</code>: thay vì đọc RTSP, ffmpeg đọc ảnh thử <code>testsrc</code>. Worker, Splitter, Hub, API đều là code thật. Nhờ vậy test chỉ cần ffmpeg, không cần Docker, chạy ~6 s.</p>
+    <h4>Kiểm tra không còn ffmpeg con</h4>
+    <p><code>pgrep -P &lt;pid test&gt; ffmpeg</code> trước và sau khi thoát <code>with TestClient(...)</code>. Không cần endpoint debug nào trong app.</p>` },
+  tcompose: { k: "Bên gọi", t: "pytest tests/compose", html: `
+    <p>Dựng cả stack (mediamtx + publisher + backend) với project <code>orbro-test</code>, cổng 18554 và 18000. Cuối buổi <code>down --volumes</code> để DB trống ở lần sau.</p>
+    <ul><li>Đăng ký <code>rtsp://mediamtx:8554/cam01</code>, snapshot 640x360, hai lần khác nhau.</li>
+    <li><code>docker compose restart backend</code>: snapshot quay lại mà không cần đăng ký lại.</li>
+    <li>Chạy đúng lệnh <code>build_command</code> trong container với cam01 thật, stderr phải rỗng (không còn cảnh báo pixel format).</li></ul>` },
+  post: { k: "API", t: "POST /cameras", html: `
+<pre>{"name": "cam01", "url": "rtsp://mediamtx:8554/cam01",
+ "fps": 15, "width": 640, "height": 360}</pre>
+    <ol><li>pydantic <code>CameraIn</code> kiểm tra kiểu (int, str). Sai kiểu: 422.</li>
+    <li><code>registry.create(...)</code> ghi vào SQLite, nhận id.</li>
+    <li><code>start_worker(camera)</code>: dựng lệnh, chạy ffmpeg.</li>
+    <li>Trả <b>201</b> kèm bản ghi. Lúc này chưa có ảnh nào.</li></ol>
+    <p>Chưa có: kiểm tra scheme rtsp, giới hạn FPS, width/height chẵn, che mật khẩu (#04).</p>` },
+  snap: { k: "API", t: "GET /cameras/{id}/snapshot.jpg", html: `
+    <p>Lấy <code>hub.latest(id)</code>. Có thì trả nguyên byte JPEG với <code>Content-Type: image/jpeg</code>; chưa có thì <b>404 "no frame yet"</b>.</p>
+    <h4>Vì sao vừa đăng ký xong lại 404</h4>
+    <p>ffmpeg cần thời gian mở RTSP và <b>chờ keyframe</b> đầu tiên (GOP 1–4 s tuỳ video) mới giải mã được. Test vì vậy hỏi lại nhiều lần cho tới khi có 200.</p>
+    <p>Endpoint này là “ống nghiệm” cho issue 02. Từ #03, ảnh đi lên web qua WebSocket.</p>` },
+  life: { k: "API", t: "lifespan", html: `
+<pre>async def lifespan(app):
+    for camera in registry.list():
+        await start_worker(camera)   # sau restart
+    yield                            # server đang chạy
+    for worker in workers.values():
+        await worker.stop()          # không để ffmpeg mồ côi
+    registry.close()</pre>
+    <p>FastAPI chạy phần trước <code>yield</code> lúc khởi động và phần sau lúc tắt (SIGTERM từ <code>docker compose stop</code>, hoặc thoát TestClient).</p>` },
+  registry: { k: "Lõi", t: "Registry", html: `
+    <p>Lưu <b>trạng thái mong muốn</b>: camera nào tồn tại và cấu hình ra sao. Không điều khiển worker.</p>
+    <p>Bảng <code>cameras</code> đã có đủ cột theo PRD (enabled, reconnect_count, created_at, updated_at) để các issue sau không phải migrate. Bật <code>PRAGMA journal_mode=WAL</code>.</p>
+    <p>Issue này chỉ cần <code>create()</code> và <code>list()</code>; get/update/delete ở #04.</p>` },
+  builder: { k: "Lõi", t: "Command Builder + Profile", html: `
+    <p>Hàm thuần: <code>build_command(camera, profile=CPU) -&gt; list[str]</code>. Không chạy gì, chỉ dựng danh sách tham số. Vì thế test được bằng unit test tức thì.</p>
+    <h4>Profile: chỗ để mở rộng</h4>
+<pre>@dataclass(frozen=True)
+class Profile:
+    name: str
+    input_args: list[str]    # vd -hwaccel vaapi
+    pre_filters: list[str]   # vd hwdownload, chạy trước fps/scale
+CPU = Profile("cpu")</pre>
+    <p>Thêm giải mã bằng GPU = thêm một <code>Profile</code>; Worker, API, UI không đổi. Xem mục 4 để thử.</p>` },
+  worker: { k: "Lõi", t: "Worker", html: `
+    <p>Bọc <b>một</b> process ffmpeg. Không biết RTSP hay camera là gì, chỉ chạy danh sách tham số được đưa vào.</p>
+    <ul><li><code>start()</code>: <code>asyncio.create_subprocess_exec</code>, rồi một task đọc stdout.</li>
+    <li>Đọc stdout mỗi lần ≤ 64 KB → <code>JpegSplitter.feed()</code> → mỗi ảnh: <code>frame_id += 1</code>, <code>t_recv = time.time()</code>, gọi <code>on_frame</code>.</li>
+    <li>Song song đọc stderr, giữ 20 dòng cuối.</li>
+    <li>stdout hết (ffmpeg thoát) → lấy exit code → gọi <code>on_exit(code, 20 dòng cuối)</code> đúng một lần.</li>
+    <li><code>stop()</code>: SIGTERM, chờ 3 s, quá hạn thì SIGKILL, rồi chờ task đọc kết thúc.</li></ul>
+    <h4>Vì sao asyncio thay vì thread</h4><p>32 camera = 32 luồng đọc pipe, phần lớn thời gian chỉ chờ dữ liệu. asyncio xử lý việc chờ này trong một thread, rẻ và không cần khoá.</p>` },
+  splitter: { k: "Lõi", t: "JpegSplitter", html: `
+    <p>Mỗi JPEG bắt đầu bằng <code>FF D8</code> (SOI) và kết thúc bằng <code>FF D9</code> (EOI). Bên trong dữ liệu nén, mọi byte <code>FF</code> đều được “nhồi” thành <code>FF 00</code>, nên <code>FF D9</code> không thể xuất hiện giữa ảnh.</p>
+    <ul><li>Có SOI và EOI trong bộ đệm → cắt ra một ảnh, lặp lại.</li>
+    <li>Có SOI nhưng chưa có EOI → bỏ rác trước SOI, giữ phần còn lại chờ lần đọc sau.</li>
+    <li>Không có SOI → chỉ giữ byte cuối (có thể là nửa đầu <code>FF</code> của SOI bị cắt đôi).</li></ul>
+    <p>Xem mô phỏng ở mục 3.</p>` },
+  hub: { k: "Lõi", t: "Frame Hub", html: `
+<pre>hub.put(camera_id, Frame(jpeg, frame_id, t_recv))  # ghi đè
+hub.latest(camera_id)  # -> Frame | None</pre>
+    <p>Chỉ giữ <b>một</b> ảnh mỗi camera: không hàng đợi, không chặn, bộ nhớ cố định (~30 KB × số camera). Ai đọc chậm thì đơn giản là bỏ lỡ ảnh cũ, không làm chậm ffmpeg.</p>
+    <p><code>frame_id</code> giúp bên gửi (#03) biết ảnh đã đổi chưa để khỏi gửi lại; <code>t_recv</code> dùng để tính Trễ hệ thống.</p>` },
+  db: { k: "Ngoài Python", t: "cameras.db", html: `
+    <p>Trong container: <code>/data/cameras.db</code> (biến <code>CAMERA_DB</code>), nằm trên volume <code>backend-data</code>, nên còn sau <code>restart</code> và <code>down</code> (trừ khi <code>down --volumes</code>).</p>` },
+  ffmpeg: { k: "Ngoài Python", t: "ffmpeg (1 / camera)", html: `
+    <p>Nơi duy nhất làm việc nặng: giải mã H.264, hạ FPS, thu nhỏ, nén JPEG (ADR 0002). Đo trên M4: ~1/6 core cho một luồng 1080p30.</p>
+    <ul><li>stdout: chuỗi JPEG nối liền → Worker.</li>
+    <li>stderr: log (mức warning) → Worker giữ 20 dòng cuối.</li>
+    <li>Một process mỗi camera: một luồng hỏng không kéo các luồng khác.</li></ul>` },
+  mtx: { k: "Ngoài Python", t: "MediaMTX /camNN", html: `
+    <p>Nguồn camera giả lập của issue 01. Backend đọc nó như đọc camera IP thật. Với Docker, tên host là <code>mediamtx</code>.</p>` },
+};
+
+const SCEN = [
+  { name: "Đăng ký camera", steps: [
+    { t: "curl POST /cameras", d: "Body JSON: name, url, fps, width, height.", n: ["client","post"], a: ["client","post"],
+      why: "<h3>Kiểm tra kiểu</h3><p>pydantic tự trả 422 nếu thiếu trường hoặc sai kiểu. Kiểm tra nghiệp vụ (rtsp://, FPS hợp lệ…) để sang #04.</p>" },
+    { t: "Lưu vào SQLite", d: "registry.create() → INSERT → id mới.", n: ["post","registry","db"], a: ["registry","db"],
+      why: "<h3>Lưu trước, chạy sau</h3><p>Nếu backend sập ngay sau đó, camera vẫn còn và sẽ được chạy lại lúc khởi động.</p>" },
+    { t: "Dựng dòng lệnh", d: "build_command(camera, CPU).", n: ["post","builder"], a: ["post","builder"],
+      why: "<h3>Hàm thuần</h3><p>Không có side effect, nên đổi cách decode (GPU) chỉ là đổi Profile truyền vào.</p>" },
+    { t: "Chạy ffmpeg", d: "Worker.start() tạo process con, bắt đầu task đọc stdout.", n: ["builder","worker","ffmpeg"], a: ["worker","ffmpeg"],
+      why: "<h3>Không chờ ảnh đầu tiên</h3><p>start() trả về ngay khi process được tạo. Nếu chờ ảnh, request sẽ treo vài giây vì phải đợi keyframe.</p>" },
+    { t: "Trả 201", d: "Bản ghi camera kèm id. Chưa có ảnh nào.", n: ["post","client"], a: ["post","client"],
+      why: "<h3>Snapshot ngay lúc này</h3><p>Sẽ là 404 “no frame yet” cho tới khi ffmpeg ra ảnh đầu tiên.</p>" },
+  ]},
+  { name: "Ảnh chảy vào Hub", steps: [
+    { t: "ffmpeg đọc RTSP", d: "Kết nối mediamtx:8554/cam01 qua TCP, nhận gói H.264.", n: ["mtx","ffmpeg"], a: ["mtx","ffmpeg"],
+      why: "<h3>Chờ keyframe</h3><p>Ảnh P/B chỉ giải mã được khi đã có I-frame trước đó. Vào giữa GOP thì phải chờ tới I-frame kế tiếp.</p>" },
+    { t: "Giải mã + fps + scale + MJPEG", d: "Ví dụ 1080p30 → 15 ảnh/s 640x360, mỗi ảnh ~30 KB.", n: ["ffmpeg"], a: null,
+      why: "<h3>Chỗ tốn CPU nhất</h3><p>Toàn bộ xử lý pixel nằm trong ffmpeg (C, tối ưu SIMD). Python không đụng pixel.</p>" },
+    { t: "Ghi ra stdout", d: "JPEG nối liền nhau qua pipe.", n: ["ffmpeg","worker"], a: ["ffmpeg","worker"],
+      why: "<h3>Pipe có đệm</h3><p>Nếu Python đọc chậm, pipe đầy và ffmpeg bị chặn, nên Worker phải đọc liên tục. Hub ghi đè nên việc đọc không bao giờ bị kẹt vì người xem chậm.</p>" },
+    { t: "Cắt thành từng ảnh", d: "Mỗi lần đọc ≤ 64 KB → splitter.feed() → 0..n ảnh nguyên vẹn.", n: ["worker","splitter"], a: ["worker","splitter"],
+      why: "<h3>Ranh giới lệch nhau</h3><p>Một lần đọc có thể chứa nửa ảnh, hoặc đuôi ảnh này + đầu ảnh kia. Xem mô phỏng ở mục 3.</p>" },
+    { t: "Ghi đè vào Frame Hub", d: "frame_id += 1, t_recv = giờ hiện tại, hub.put().", n: ["splitter","worker","hub"], a: ["worker","hub"],
+      why: "<h3>Chỉ ảnh mới nhất</h3><p>Không có hàng đợi, nên bộ nhớ không phình ra dù không ai xem.</p>" },
+  ]},
+  { name: "Lấy snapshot", steps: [
+    { t: "curl GET snapshot.jpg", d: "/cameras/1/snapshot.jpg", n: ["client","snap"], a: ["client","snap"], why: "" },
+    { t: "Đọc ảnh mới nhất", d: "hub.latest(1).", n: ["snap","hub"], a: ["snap","hub"],
+      why: "<h3>Không chạm tới ffmpeg</h3><p>Chỉ đọc một biến trong bộ nhớ, nên rất nhanh và không ảnh hưởng tới luồng ảnh.</p>" },
+    { t: "200 image/jpeg hoặc 404", d: "Có ảnh: trả nguyên byte. Chưa có: 404 “no frame yet”.", n: ["snap","client"], a: ["snap","client"],
+      why: "<h3>Gọi hai lần cách 1 s</h3><p>Ra hai ảnh khác nhau: chứng minh luồng đang chạy, không phải một ảnh đứng yên. Đây là tiêu chí nghiệm thu của issue.</p>" },
+  ]},
+  { name: "Restart backend", steps: [
+    { t: "docker compose restart backend", d: "Process cũ tắt (xem kịch bản Tắt), process mới khởi động.", n: ["life"], a: null, why: "" },
+    { t: "Đọc lại danh sách camera", d: "lifespan → registry.list() từ cameras.db.", n: ["life","registry","db"], a: ["db","registry"],
+      why: "<h3>Volume</h3><p>cameras.db nằm trên volume backend-data, không mất khi container được tạo lại.</p>" },
+    { t: "Chạy lại worker cho từng camera", d: "Giống bước 3–4 của “Đăng ký camera”.", n: ["life","builder","worker","ffmpeg"], a: ["life","worker"],
+      why: "<h3>Không cần đăng ký lại</h3><p>Snapshot hoạt động lại sau vài giây. Test compose kiểm tra đúng điều này.</p>" },
+  ]},
+  { name: "Tắt backend", steps: [
+    { t: "SIGTERM tới uvicorn", d: "docker compose stop/down, hoặc thoát TestClient.", n: ["life"], a: null,
+      why: "<h3>init: true</h3><p>tini làm PID 1 nên SIGTERM tới được uvicorn, và uvicorn chạy phần sau <code>yield</code> của lifespan.</p>" },
+    { t: "worker.stop() từng camera", d: "SIGTERM cho ffmpeg, chờ tối đa 3 s, quá hạn thì SIGKILL.", n: ["life","worker","ffmpeg"], a: ["worker","ffmpeg"], err: true,
+      why: "<h3>Không để process mồ côi</h3><p>Test đếm ffmpeg con bằng pgrep trước/sau. Đã thử bỏ bước này: test fail vì còn 3 process.</p>" },
+    { t: "Đóng SQLite", d: "registry.close().", n: ["registry","db"], a: ["registry","db"], why: "" },
+  ]},
+  { name: "ffmpeg chết (giới hạn)", steps: [
+    { t: "Nguồn mất", d: "Ví dụ camctl stop cam01: MediaMTX gỡ /cam01.", n: ["mtx","ffmpeg"], a: ["mtx","ffmpeg"], err: true, why: "" },
+    { t: "ffmpeg thoát", d: "stdout hết → Worker lấy exit code + 20 dòng stderr cuối.", n: ["ffmpeg","worker"], a: ["ffmpeg","worker"], err: true,
+      why: "<h3>Worker đã báo đúng</h3><p>on_exit được gọi kèm exit code (có test). Nhưng app ở issue này chưa truyền on_exit, nên không ai nghe.</p>" },
+    { t: "Snapshot vẫn trả ảnh cũ", d: "Frame Hub giữ ảnh cuối cùng mãi mãi; không ai chạy lại ffmpeg.", n: ["hub","snap"], a: ["hub","snap"], err: true,
+      why: "<h3>Để #07 giải quyết</h3><p>Supervisor nghe on_exit và theo dõi thời điểm ảnh cuối (t_recv): quá T_run thì Mất kết nối, rồi backoff và chạy lại worker.</p>" },
+  ]},
+];
+
+const $ = s => document.querySelector(s);
+const diagram = $("#diagram"), svg = $("#arrows");
+const nodeEl = id => diagram.querySelector(`.node[data-id="${id}"]`);
+
+function openNode(id) {
+  const n = NODES[id];
+  diagram.querySelectorAll(".node").forEach(e => e.classList.toggle("sel", e.dataset.id === id));
+  $("#dbody").innerHTML = `<div class="k">${n.k}</div><h3>${n.t}</h3>${n.html}`;
+  $("#drawer").classList.add("open");
+}
+function closeDrawer() { $("#drawer").classList.remove("open"); diagram.querySelectorAll(".node.sel").forEach(e => e.classList.remove("sel")); }
+diagram.querySelectorAll(".node").forEach(e => e.addEventListener("click", () => openNode(e.dataset.id)));
+$("#dclose").onclick = closeDrawer;
+
+let sc = 0, st = -1;
+function drawArrow(step) {
+  svg.querySelectorAll("path.arr").forEach(p => p.remove());
+  if (!step || !step.a) return;
+  const box = diagram.getBoundingClientRect();
+  const a = nodeEl(step.a[0]).getBoundingClientRect(), b = nodeEl(step.a[1]).getBoundingClientRect();
+  let x1, y1, x2, y2, d;
+  if (Math.abs(a.left - b.left) < 20) {
+    x1 = a.right - box.left; y1 = a.top + a.height / 2 - box.top;
+    x2 = b.right - box.left; y2 = b.top + b.height / 2 - box.top;
+    d = `M${x1},${y1} C${x1 + 40},${y1} ${x2 + 40},${y2} ${x2 + 2},${y2}`;
+  } else {
+    const fwd = b.left > a.left;
+    x1 = (fwd ? a.right : a.left) - box.left; y1 = a.top + a.height / 2 - box.top;
+    x2 = (fwd ? b.left : b.right) - box.left; y2 = b.top + b.height / 2 - box.top;
+    const mx = (x1 + x2) / 2;
+    d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+  }
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("class", "arr"); p.setAttribute("d", d); p.setAttribute("fill", "none");
+  p.setAttribute("stroke", step.err ? "#c43d3d" : "#d9822b"); p.setAttribute("stroke-width", "2.5");
+  p.setAttribute("marker-end", step.err ? "url(#ahr)" : "url(#ah)");
+  svg.appendChild(p);
+}
+function render() {
+  const s = SCEN[sc];
+  document.querySelectorAll("#tabs button").forEach((b, i) => b.classList.toggle("on", i === sc));
+  $("#steps").innerHTML = s.steps.map((x, i) =>
+    `<li data-i="${i}" class="${i === st ? "cur" : ""} ${x.err ? "err" : ""}"><span class="n">${i + 1}</span><div><div class="st">${x.t}</div><div class="sd">${x.d}</div></div></li>`).join("");
+  $("#steps").querySelectorAll("li").forEach(li => li.onclick = () => { st = +li.dataset.i; render(); });
+  const step = s.steps[st];
+  diagram.classList.toggle("playing", !!step);
+  diagram.querySelectorAll(".node").forEach(e => {
+    e.classList.toggle("on", !!step && step.n.includes(e.dataset.id));
+    e.classList.toggle("err", !!step && !!step.err);
+  });
+  drawArrow(step);
+  $("#why").innerHTML = step ? (step.why || "<p class='sub'>—</p>") : "<p class='sub'>Bấm một bước (hoặc →) để xem giải thích vì sao.</p>";
+}
+$("#tabs").innerHTML = SCEN.map((s, i) => `<button data-i="${i}">${s.name}</button>`).join("");
+$("#tabs").querySelectorAll("button").forEach(b => b.onclick = () => { sc = +b.dataset.i; st = 0; render(); });
+$("#prev").onclick = () => { st = Math.max(0, st - 1); render(); };
+$("#next").onclick = () => { st = Math.min(SCEN[sc].steps.length - 1, st + 1); render(); };
+$("#stop").onclick = () => { st = -1; render(); };
+document.addEventListener("keydown", e => {
+  if (["INPUT", "SELECT"].includes(e.target.tagName)) return;
+  if (e.key === "ArrowRight") $("#next").click();
+  if (e.key === "ArrowLeft") $("#prev").click();
+  if (e.key === "Escape") closeDrawer();
+});
+window.addEventListener("resize", () => drawArrow(SCEN[sc].steps[st]));
+render();
+
+// --- Data-flow section: each step opens the real code behind it ---
+const CODE = {
+  a1: ["bên ngoài", "curl POST /cameras", `<pre>curl -X POST localhost:8000/cameras -H 'Content-Type: application/json' \\
+  -d '{"name":"cam01","url":"rtsp://mediamtx:8554/cam01","fps":15,"width":640,"height":360}'</pre>`],
+  a2: ["app.py", "create_camera(body)", `<pre>class CameraIn(BaseModel):      # FastAPI kiểm tra kiểu JSON theo class này
+    name: str
+    url: str
+    fps: int
+    width: int
+    height: int
+
+@app.post("/cameras", status_code=201)
+async def create_camera(body: CameraIn):
+    camera = registry.create(**body.model_dump())
+    await start_worker(camera)
+    return dataclasses.asdict(camera)</pre>`],
+  a3: ["registry.py", "Registry.create()", `<pre>def create(self, name, url, fps, width, height) -> Camera:
+    cur = self._db.execute("INSERT INTO cameras (name, url, fps, width, height) VALUES (?, ?, ?, ?, ?)",
+                           (name, url, fps, width, height))
+    self._db.commit()
+    return Camera(cur.lastrowid, name, url, fps, width, height)</pre>
+    <p><code>Camera</code> là một dataclass bất biến: id, name, url, fps, width, height. Đây là kiểu dữ liệu đi qua mọi module của luồng A.</p>`],
+  a4: ["app.py", "start_worker(camera)", `<pre>async def start_worker(camera):
+    def on_frame(jpeg, frame_id, t_recv):          # closure: "nhớ" camera và hub
+        hub.put(camera.id, Frame(jpeg, frame_id, t_recv))
+
+    workers[camera.id] = Worker(command(camera), on_frame)
+    await workers[camera.id].start()</pre>
+    <p>Đây là chỗ <b>nối</b> mọi thứ: lấy lệnh từ Command Builder, đưa cho Worker, và đưa kèm <code>on_frame</code> để Worker biết gửi ảnh đi đâu mà không cần biết Hub là gì.</p>
+    <p><code>command</code> mặc định là <code>build_command</code>; test thay bằng hàm dùng <code>testsrc</code>.</p>`],
+  a5: ["command.py", "build_command(camera)", `<pre>def build_command(camera, profile=CPU) -> list[str]:
+    filters = [*profile.pre_filters, f"fps={camera.fps}",
+               f"scale={camera.width}:{camera.height}:out_range=full", "format=yuv420p"]
+    return ["ffmpeg", "-hide_banner", "-loglevel", "warning",
+            "-rtsp_transport", "tcp", "-fflags", "nobuffer", *profile.input_args, "-i", camera.url,
+            "-an", "-vf", ",".join(filters),
+            "-c:v", "mjpeg", "-q:v", "5", "-color_range", "pc", "-strict", "-1",
+            "-f", "image2pipe", "-"]</pre><p>Không chạy gì, chỉ trả về danh sách chuỗi. Xem mục 4 để thử.</p>`],
+  a6: ["worker.py", "Worker.start()", `<pre>async def start(self):
+    self._proc = await asyncio.create_subprocess_exec(
+        *self._args, stdin=DEVNULL, stdout=PIPE, stderr=PIPE)
+    self._task = asyncio.create_task(self._run())   # luồng B chạy nền từ đây</pre>
+    <p><code>start()</code> trả về ngay; request POST không phải chờ ảnh đầu tiên.</p>`],
+  b1: ["MediaMTX", "rtsp://mediamtx:8554/cam01", `<p>Nguồn giả lập của issue 01: publisher phát lặp file mp4, MediaMTX cho ai cũng đọc được.</p>`],
+  b2: ["process ffmpeg", "decode → fps → scale → mjpeg", `<p>Chương trình C bên ngoài Python. Toàn bộ việc nặng (giải mã H.264, xử lý pixel, nén JPEG) diễn ra ở đây. Nó ghi kết quả ra <b>stdout</b>, là một pipe nối với Worker.</p>`],
+  b3: ["worker.py", "Worker._run(): đọc pipe", `<pre>splitter, frame_id = JpegSplitter(), 0
+while chunk := await self._proc.stdout.read(65536):   # chờ tới khi có byte
+    for jpeg in splitter.feed(chunk):
+        frame_id += 1
+        self._on_frame(jpeg, frame_id, time.time())
+code = await self._proc.wait()       # stdout hết = ffmpeg đã thoát
+...
+self._on_exit(code, list(tail))</pre>
+    <p>Vòng lặp này là trái tim của luồng B. <code>await</code> nhường CPU cho camera khác trong lúc chờ byte.</p>`],
+  b4: ["jpeg.py", "JpegSplitter.feed(chunk)", `<pre>def feed(self, chunk: bytes) -> list[bytes]:
+    self._buf += chunk
+    images = []
+    while True:
+        start = self._buf.find(SOI)              # FF D8
+        if start == -1:
+            del self._buf[:-1]; return images
+        end = self._buf.find(EOI, start + 2)     # FF D9
+        if end == -1:
+            del self._buf[:start]; return images # ảnh dở: giữ lại
+        images.append(bytes(self._buf[start:end + 2]))
+        del self._buf[:end + 2]</pre><p>Xem mô phỏng ở mục 3.</p>`],
+  b5: ["worker.py", "đánh số ảnh", `<pre>frame_id += 1
+self._on_frame(jpeg, frame_id, time.time())</pre>
+    <p><code>frame_id</code> tăng dần theo từng camera. <code>t_recv</code> là lúc backend nhận xong ảnh, dùng để đo Trễ hệ thống ở #03.</p>`],
+  b6: ["app.py", "on_frame(...) (closure)", `<pre>def on_frame(jpeg, frame_id, t_recv):
+    hub.put(camera.id, Frame(jpeg, frame_id, t_recv))</pre>
+    <p>Hàm này được tạo trong <code>start_worker</code> (bước A4), mỗi camera một bản. Nó “nhớ” <code>camera.id</code> và <code>hub</code>, nên Worker chỉ cần gọi <code>on_frame(...)</code> mà không biết ảnh sẽ đi đâu.</p>
+    <p>Ở #07, Supervisor sẽ chen vào đây (ghi nhận “vừa có ảnh”) mà không phải sửa Worker.</p>`],
+  b7: ["hub.py", "FrameHub.put()", `<pre>@dataclass(frozen=True)
+class Frame:
+    jpeg: bytes
+    frame_id: int
+    t_recv: float
+
+def put(self, camera_id, frame):
+    self._latest[camera_id] = frame     # ghi đè ảnh cũ</pre>`],
+  c1: ["bên ngoài", "curl GET snapshot", `<pre>curl -o snap.jpg localhost:8000/cameras/1/snapshot.jpg</pre>`],
+  c2: ["app.py", "snapshot(camera_id)", `<pre>@app.get("/cameras/{camera_id}/snapshot.jpg")
+async def snapshot(camera_id: int):
+    frame = hub.latest(camera_id)
+    if frame is None:
+        raise HTTPException(404, "no frame yet")
+    return Response(frame.jpeg, media_type="image/jpeg")</pre>`],
+  c3: ["hub.py", "FrameHub.latest()", `<pre>def latest(self, camera_id) -> Frame | None:
+    return self._latest.get(camera_id)</pre><p>Chỉ đọc một phần tử dict trong bộ nhớ. Không chờ, không chạm ffmpeg.</p>`],
+};
+document.querySelectorAll(".fs").forEach(el => el.addEventListener("click", () => {
+  const [k, t, html] = CODE[el.dataset.code];
+  diagram.querySelectorAll(".node.sel").forEach(e => e.classList.remove("sel"));
+  $("#dbody").innerHTML = `<div class="k">${k}</div><h3>${t}</h3>${html}`;
+  $("#drawer").classList.add("open");
+}));
+
+// --- JpegSplitter simulation: same algorithm as backend/jpeg.py, on tiny fake images ---
+const parts = [
+  { cls: "j", bytes: [0x00, 0xff, 0x12] },
+  { cls: "a", bytes: [0xff, 0xd8, 0x11, 0xff, 0x00, 0x22, 0xff, 0xd9] },
+  { cls: "b", bytes: [0xff, 0xd8, 0x33, 0x44, 0xff, 0xd9] },
+  { cls: "c", bytes: [0xff, 0xd8, 0x55, 0x66, 0x77, 0xff, 0xd9] },
+];
+const stream = parts.flatMap(p => p.bytes.map((v, i) => ({ v, cls: p.cls,
+  mk: p.cls !== "j" && (i < 2 || i >= p.bytes.length - 2) })));
+const hex = v => v.toString(16).toUpperCase().padStart(2, "0");
+let pos, buf, out, starts, note;
+function feed(chunk) {  // mirrors JpegSplitter.feed
+  buf.push(...chunk);
+  const imgs = [];
+  for (;;) {
+    let s = -1;
+    for (let i = 0; i + 1 < buf.length; i++) if (buf[i].v === 0xff && buf[i + 1].v === 0xd8) { s = i; break; }
+    if (s === -1) { buf = buf.slice(-1); note = "Chưa thấy SOI: chỉ giữ byte cuối, phòng khi nó là nửa đầu FF của SOI."; return imgs; }
+    let e = -1;
+    for (let i = s + 2; i + 1 < buf.length; i++) if (buf[i].v === 0xff && buf[i + 1].v === 0xd9) { e = i; break; }
+    if (e === -1) { buf = buf.slice(s); note = imgs.length ? `Trả ${imgs.length} ảnh; phần còn lại là ảnh dở dang, chờ lần đọc sau.` : "Có SOI nhưng chưa có EOI: bỏ rác trước SOI, giữ ảnh dở dang."; return imgs; }
+    imgs.push(buf.slice(s, e + 2)); buf = buf.slice(e + 2);
+  }
+}
+function resetSplit() { pos = 0; buf = []; out = []; starts = new Set(); note = ""; drawSplit(); }
+function step() {
+  if (pos >= stream.length) return;
+  const n = +$("#csize").value;
+  starts.add(pos);
+  const imgs = feed(stream.slice(pos, pos + n));
+  pos += n;
+  out.push(...imgs);
+  if (imgs.length && !note.startsWith("Trả")) note = `Trả ${imgs.length} ảnh trong lần đọc này.`;
+  drawSplit();
+}
+const cell = (b, extra = "") => `<span class="byte ${b.cls} ${b.mk ? "mk" : ""} ${extra}">${hex(b.v)}</span>`;
+function drawSplit() {
+  $("#csizev").textContent = $("#csize").value;
+  $("#stream").innerHTML = stream.map((b, i) => cell(b, `${i < pos ? "read" : ""} ${starts.has(i) ? "chunkstart" : ""} ${i === pos ? "next" : ""}`)).join("");
+  $("#buf").innerHTML = buf.length ? buf.map(b => cell(b)).join("") : "<span class='sub'>(trống)</span>";
+  $("#out").innerHTML = out.length ? out.map((img, i) => `<span class="byte ${img[0].cls}">frame_id ${i + 1}: ${img.map(b => hex(b.v)).join(" ")}</span>`).join("") : "<span class='sub'>(chưa có)</span>";
+  $("#note").textContent = pos >= stream.length ? `Xong: ${out.length} ảnh nguyên vẹn, rác đầu dòng bị bỏ. Đổi kích thước đoạn đọc rồi Làm lại: kết quả luôn như nhau.` : note;
+}
+$("#feed").onclick = step;
+$("#feedall").onclick = () => { while (pos < stream.length) step(); };
+$("#reset").onclick = resetSplit;
+$("#csize").oninput = resetSplit;
+resetSplit();
+
+// --- Command Builder: same output as backend/command.py ---
+const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+function drawCmd() {
+  const url = $("#curl").value, fps = $("#cfps").value, w = $("#cw").value, h = $("#ch").value;
+  const demo = $("#cprof").value === "demo";
+  const prof = demo ? { input: ["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"], pre: ["hwdownload", "format=nv12"] } : { input: [], pre: [] };
+  const filters = [...prof.pre, `fps=${fps}`, `scale=${w}:${h}:out_range=full`, "format=yuv420p"];
+  const seg = (cls, txt, tip) => `<span class="${cls}" title="${tip}">${esc(txt)}</span>`;
+  $("#cmd").innerHTML = [
+    "ffmpeg -hide_banner -loglevel warning",
+    seg("s-in", "-rtsp_transport tcp -fflags nobuffer", "đầu vào"),
+    prof.input.length ? seg("s-prof", prof.input.join(" "), "Profile.input_args") : "",
+    seg("s-in", `-i ${url}`, "đầu vào"),
+    "-an -vf " + (prof.pre.length ? seg("s-prof", prof.pre.join(",") + ",", "Profile.pre_filters") : "") +
+      seg("s-vf", filters.slice(prof.pre.length).join(","), "fps + scale + full range"),
+    seg("s-enc", "-c:v mjpeg -q:v 5 -color_range pc -strict -1", "mã hoá JPEG"),
+    seg("s-out", "-f image2pipe -", "ra stdout"),
+  ].filter(Boolean).join(" ");
+}
+["#curl", "#cfps", "#cw", "#ch", "#cprof"].forEach(id => $(id).oninput = drawCmd);
+drawCmd();
+</script>
+</body>
+</html>

@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Issue 01 – Nguồn camera giả lập hoạt động thế nào</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1c2330; --muted: #5b6577; --line: #d5dae3;
+    --host: #6b7a99; --pub: #2f6fde; --mtx: #7b5cd6; --con: #2f9e6e; --hot: #d9822b; --bad: #c43d3d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 1180px; margin: 0 auto; padding: 18px 24px 60px; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 30px 0 8px; }
+  p.sub { color: var(--muted); margin: 0 0 6px; }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: #eef1f6; padding: 1px 4px; border-radius: 4px; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: #1c2330; color: #e6e9ef; padding: 10px 12px; border-radius: 8px; overflow-x: auto; margin: 8px 0; }
+  .box { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .tldr { border-left: 4px solid var(--pub); }
+
+  /* Diagram */
+  .diagram { position: relative; display: grid; grid-template-columns: 1fr 1.35fr 1fr 1fr; gap: 34px; margin-top: 10px; }
+  .lane { border: 1px dashed var(--line); border-radius: 12px; padding: 8px 10px 10px; background: rgba(255,255,255,.55); }
+  .lane > .lt { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px; }
+  .lane.host > .lt { color: var(--host); } .lane.pub > .lt { color: var(--pub); }
+  .lane.mtx > .lt { color: var(--mtx); } .lane.con > .lt { color: var(--con); }
+  .node { position: relative; z-index: 1; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; margin-bottom: 8px; cursor: pointer; transition: border-color .15s, box-shadow .15s, opacity .2s, transform .15s; }
+  .node:last-child { margin-bottom: 0; }
+  .node:hover { border-color: var(--pub); }
+  .node .t { font-weight: 600; font-size: 13px; }
+  .node .d { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .lane.host .node { border-left: 3px solid var(--host); } .lane.pub .node { border-left: 3px solid var(--pub); }
+  .lane.mtx .node { border-left: 3px solid var(--mtx); } .lane.con .node { border-left: 3px solid var(--con); }
+  .node.future { border-style: dashed; }
+  .node.sel { outline: 2px solid var(--pub); }
+  .diagram.playing .node { opacity: .35; }
+  .diagram.playing .node.on { opacity: 1; box-shadow: 0 0 0 3px rgba(217,130,43,.35); transform: translateY(-1px); }
+  .diagram.playing .node.on.err { box-shadow: 0 0 0 3px rgba(196,61,61,.35); }
+  svg#arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
+  .sub-loop { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+  .sub-loop span { font: 10.5px ui-monospace, Menlo, monospace; background: #eef3fd; color: var(--pub); border-radius: 4px; padding: 0 4px; }
+  .sub-loop.m span { background: #f1edfc; color: var(--mtx); }
+
+  /* Scenario player */
+  .scen-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0 8px; }
+  .scen-tabs button, .ctrl button { border: 1px solid var(--line); background: var(--card); border-radius: 6px; padding: 5px 11px; cursor: pointer; font: inherit; font-size: 13px; }
+  .scen-tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .player { display: grid; grid-template-columns: 1fr 300px; gap: 14px; }
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps li { display: grid; grid-template-columns: 26px 1fr; gap: 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+  .steps li:hover { background: #f1f3f7; }
+  .steps li.cur { background: #fdf3e7; }
+  .steps li.cur.err { background: #fbecec; }
+  .steps .n { width: 22px; height: 22px; border-radius: 50%; background: var(--muted); color: #fff; font-size: 11.5px; font-weight: 700; display: grid; place-items: center; }
+  .steps li.cur .n { background: var(--hot); } .steps li.cur.err .n { background: var(--bad); }
+  .steps .st { font-weight: 600; font-size: 13px; }
+  .steps .sd { font-size: 12.5px; color: var(--muted); }
+  .ctrl { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
+  .ctrl .hint { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .why h3 { font-size: 13px; margin: 0 0 4px; }
+  .why p { margin: 0 0 8px; font-size: 13px; }
+
+  /* Drawer */
+  #drawer { position: fixed; top: 0; right: 0; width: min(460px, 100vw); height: 100vh; background: var(--card); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0,0,0,.08); padding: 18px 20px; overflow-y: auto; transform: translateX(100%); transition: transform .2s; z-index: 10; }
+  #drawer.open { transform: none; }
+  #drawer h3 { margin: 0 0 2px; font-size: 17px; }
+  #drawer .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  #drawer .close { position: absolute; top: 12px; right: 14px; border: 0; background: none; font-size: 20px; cursor: pointer; color: var(--muted); }
+  #drawer h4 { font-size: 13px; margin: 14px 0 4px; }
+  #drawer p, #drawer li { font-size: 13px; }
+  #drawer ul { padding-left: 18px; margin: 4px 0; }
+
+  /* Tables / mapping */
+  table { border-collapse: collapse; width: 100%; font-size: 13px; background: var(--card); }
+  th, td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+  th { background: #eef1f6; font-weight: 600; }
+  .flags td:first-child { white-space: nowrap; }
+  .mapctl { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; font-size: 13px; }
+  .mapctl input[type=text] { width: 260px; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; }
+  .grid-cams { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+  .cam { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; font-size: 12.5px; }
+  .cam b { font-family: ui-monospace, Menlo, monospace; }
+  .cam.rep { background: #f7f3ec; }
+  .maperr { color: var(--bad); font-size: 13px; margin-top: 6px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .ok { color: #2f9e6e; font-weight: 700; }
+  @media (max-width: 900px) { .diagram { grid-template-columns: 1fr 1fr; } .player, .two { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Issue 01: Nguồn camera giả lập hoạt động thế nào</h1>
+  <p class="sub">Bấm vào từng ô để xem chi tiết. Chọn một kịch bản bên dưới rồi bấm ← → để đi qua từng bước.</p>
+
+  <div class="box tldr">
+    <b>Một câu:</b> Hai container giả làm “camera IP”. <b>publisher</b> đọc từng file mp4, phát lặp vô hạn với tốc độ thời gian thực và <i>không</i> giải mã (<code>-c copy</code>). <b>MediaMTX</b> nhận các luồng đó và cho bất kỳ ai đọc qua <code>rtsp://…:8554/camNN</code>, giống hệt camera thật.
+    Backend ở #02 trở đi chỉ thấy các URL RTSP, không biết đó là file.
+  </div>
+
+  <h2>1. Các thành phần</h2>
+  <div class="diagram" id="diagram">
+    <svg id="arrows"><defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d9822b"/></marker>
+      <marker id="ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c43d3d"/></marker>
+    </defs></svg>
+    <div class="lane host"><div class="lt">Máy host</div>
+      <div class="node" data-id="videos"><div class="t">data/b1_streaming/</div><div class="d">17 file .mp4 H.264 (giải nén từ Video_BE.zip)</div></div>
+      <div class="node" data-id="cli"><div class="t">docker compose</div><div class="d">up / down, biến CAMERA_COUNT, VIDEO_FILES, RTSP_PORT</div></div>
+      <div class="node" data-id="port"><div class="t">localhost:8554</div><div class="d">cổng RTSP mở ra host</div></div>
+    </div>
+    <div class="lane pub"><div class="lt">Container publisher</div>
+      <div class="node" data-id="script"><div class="t">publish.sh</div><div class="d">chọn file, gán file cho từng camera, khởi động N vòng lặp</div></div>
+      <div class="node" data-id="loop"><div class="t">publish() × N</div><div class="d">mỗi camera một vòng lặp bash riêng, tự khởi động lại ffmpeg</div>
+        <div class="sub-loop"><span>cam01</span><span>cam02</span><span>cam03</span><span>cam04</span><span>…</span></div></div>
+      <div class="node" data-id="ffmpeg"><div class="t">ffmpeg -re -stream_loop -1 -c copy</div><div class="d">một process cho mỗi camera, đẩy luồng RTSP</div></div>
+      <div class="node" data-id="state"><div class="t">/run/cams/</div><div class="d">camNN.pid, camNN.stopped: kênh giao tiếp với camctl</div></div>
+      <div class="node" data-id="camctl"><div class="t">camctl stop|start camNN</div><div class="d">giả lập camera hỏng / có lại</div></div>
+    </div>
+    <div class="lane mtx"><div class="lt">Container mediamtx</div>
+      <div class="node" data-id="mtx"><div class="t">MediaMTX 1.22.1</div><div class="d">RTSP server, chỉ bật RTSP/TCP</div></div>
+      <div class="node" data-id="paths"><div class="t">Đường dẫn /camNN</div><div class="d">tự tạo khi có người publish, biến mất khi publisher ngắt</div>
+        <div class="sub-loop m"><span>/cam01</span><span>/cam02</span><span>/cam03</span><span>/cam04</span></div></div>
+    </div>
+    <div class="lane con"><div class="lt">Bên đọc</div>
+      <div class="node future" data-id="backend"><div class="t">Backend (#02 trở đi)</div><div class="d">ffmpeg đọc RTSP → JPEG (ADR 0002)</div></div>
+      <div class="node" data-id="tests"><div class="t">pytest tests/compose/test_simulator.py</div><div class="d">ffprobe / ffmpeg chạy trong container</div></div>
+      <div class="node" data-id="player"><div class="t">VLC / ffplay trên host</div><div class="d">xem thử bằng mắt</div></div>
+    </div>
+  </div>
+
+  <h2>2. Kịch bản từng bước</h2>
+  <div class="scen-tabs" id="tabs"></div>
+  <div class="player">
+    <div class="box">
+      <ol class="steps" id="steps"></ol>
+      <div class="ctrl"><button id="prev">←</button><button id="next">→</button><button id="stop">Bỏ tô sáng</button><span class="hint">phím ← → cũng được</span></div>
+    </div>
+    <div class="box why" id="why"></div>
+  </div>
+
+  <h2>3. Camera nào phát file nào?</h2>
+  <div class="box">
+    <div class="mapctl">
+      <label>CAMERA_COUNT <input type="range" id="cnt" min="1" max="40" value="4"> <b id="cntv">4</b></label>
+      <label>VIDEO_FILES <input type="text" id="vf" placeholder="để trống = tất cả file, xếp theo tên"></label>
+    </div>
+    <div class="grid-cams" id="cams"></div>
+    <div class="maperr" id="maperr"></div>
+    <p class="sub" style="margin-top:8px">Quy tắc: camera thứ <i>i</i> dùng file thứ <code>(i-1) mod n</code>. Ô màu nâu = file đã được dùng lại (hết file thì quay vòng). Thử nhập <code>lpr.mp4,helmet.mp4</code>, hoặc một tên sai như <code>nope.mp4</code>.</p>
+  </div>
+
+  <h2>4. Dòng lệnh ffmpeg của publisher</h2>
+<pre>ffmpeg -hide_banner -loglevel warning -re -stream_loop -1 -i /videos/chair.mp4 \
+       -an -c copy -f rtsp -rtsp_transport tcp rtsp://mediamtx:8554/cam01</pre>
+  <table class="flags">
+    <tr><th>Cờ</th><th>Làm gì</th><th>Bỏ đi thì sao</th></tr>
+    <tr><td><code>-re</code></td><td>Đọc file theo đúng tốc độ thời gian thực (theo timestamp trong file).</td><td>ffmpeg đẩy cả file trong vài trăm ms. Bên đọc nhận một “cơn lũ” rồi im lặng, không giống camera.</td></tr>
+    <tr><td><code>-stream_loop -1</code></td><td>Hết file thì quay lại đầu, vô hạn lần. ffmpeg tự cộng dồn timestamp để luồng không bị lùi thời gian.</td><td>Clip 4.6 s (chair) phát xong là luồng chết.</td></tr>
+    <tr><td><code>-an</code></td><td>Bỏ âm thanh.</td><td>Thêm một track không ai dùng.</td></tr>
+    <tr><td><code>-c copy</code></td><td>Không giải mã, không nén lại; chỉ đóng gói lại các gói H.264 vào RTP. Gần như không tốn CPU.</td><td>Mỗi camera phải giải mã + nén lại, publisher sẽ tranh CPU với backend và làm sai số liệu benchmark.</td></tr>
+    <tr><td><code>-f rtsp -rtsp_transport tcp</code></td><td>Publish (ANNOUNCE/RECORD) lên MediaMTX qua TCP.</td><td>UDP dễ mất gói trong mạng Docker, gây ảnh vỡ không do lỗi backend.</td></tr>
+    <tr><td><code>-loglevel warning</code></td><td>Chỉ in cảnh báo / lỗi.</td><td>Log tiến độ mỗi giây từ N process làm ngập <code>docker compose logs</code>.</td></tr>
+  </table>
+
+  <h2>5. Test nào kiểm tra điều gì</h2>
+  <table>
+    <tr><th>Test</th><th>Hành vi được kiểm tra</th><th>Cách kiểm tra</th></tr>
+    <tr><td><code>test_each_camera_path_serves_its_video_as_h264</code></td><td>Mỗi camera phát đúng file của nó; camera thứ N+1 không tồn tại.</td><td>ffprobe từng <code>rtsp://mediamtx:8554/camNN</code>, so codec và độ phân giải với file nguồn.</td></tr>
+    <tr><td><code>test_empty_video_dir_fails_with_actionable_message</code></td><td>Thiếu video thì dừng và chỉ cách sửa.</td><td>Chạy publisher với thư mục rỗng, đọc stderr.</td></tr>
+    <tr><td><code>test_video_files_selects_which_file_each_camera_loops</code></td><td><code>VIDEO_FILES</code> + quay vòng hoạt động đúng.</td><td>Trỏ <code>RTSP_BASE</code> vào nơi không có gì, chỉ đọc dòng <code>camNN &lt;- file</code>.</td></tr>
+    <tr><td><code>test_missing_listed_video_fails_naming_the_file</code></td><td>Tên file sai thì báo đúng tên đó.</td><td>stderr chứa <code>nope.mp4</code>.</td></tr>
+    <tr><td><code>test_loop_seam_does_not_interrupt_the_jpeg_stream</code> (slow)</td><td>Điểm nối vòng lặp không làm ngắt luồng (rủi ro lớn nhất của issue).</td><td>Đọc cam01 50 s bằng đúng lệnh ADR 0002, đếm JPEG, đo khoảng ngừng lớn nhất.</td></tr>
+    <tr><td><code>test_camctl_stop_takes_a_camera_offline_and_start_brings_it_back</code></td><td>Có công cụ giả lập camera hỏng cho #07.</td><td>stop cam02: cam02 biến mất, cam01 vẫn chạy; start: cam02 quay lại.</td></tr>
+  </table>
+  <p class="sub">Test dùng project <code>orbro-test</code> và cổng <code>18554</code> riêng, nên không đụng stack dev đang chạy. ffprobe chạy trong container, nên host chỉ cần Docker + pytest.</p>
+
+  <h2>6. Kết quả đo (Apple M4, Docker Desktop)</h2>
+  <div class="two">
+    <div class="box"><b>Điểm nối vòng lặp</b> <span class="ok">✓</span><br>
+      715 ảnh / ~47.6 s ≈ 15.0 fps (đặt 15).<br>Khoảng ngừng lớn nhất <b>81 ms</b> (ngưỡng T_run = 3 s).<br>Không có cảnh báo DTS / timestamp.<br>
+      <span class="sub">Cảnh báo duy nhất: <code>deprecated pixel format used</code> (swscaler, vô hại), xử lý ở #02.</span></div>
+    <div class="box"><b>17 camera</b> <span class="ok">✓</span><br>
+      17/17 đường dẫn đọc được từ host, gồm 2 file có B-frame (cam03 = fall2, cam14 = lpr).<br>
+      <code>docker compose down</code> ~0.4 s nhờ <code>init: true</code>.</div>
+  </div>
+</main>
+
+<aside id="drawer"><button class="close" id="dclose" aria-label="Đóng">×</button><div id="dbody"></div></aside>
+
+<script>
+const FILES = ["chair.mp4","door.mp4","fall2.mp4","far.mp4","fire.mp4","garden.mp4","garden2.mp4","helmet.mp4","helmet2.mp4","hide.mp4","jump.mp4","kickboard.mp4","kitchen.mp4","lpr.mp4","office.mp4","slip.mp4","sofa.mp4"];
+
+const NODES = {
+  videos: { k: "Máy host", t: "data/b1_streaming/", html: `
+    <p>Thư mục chứa 17 file video của đề bài. Được mount <b>chỉ đọc</b> vào container publisher tại <code>/videos</code>.</p>
+    <h4>Đặc điểm cần biết</h4><ul>
+    <li>Phần lớn 1080p @ 29.97 fps; fire, office 720p; helmet, helmet2 800x600; lpr 1080p @ 60 fps.</li>
+    <li>fall2 và lpr có B-frame (thứ tự giải mã ≠ thứ tự hiển thị).</li>
+    <li>Clip ngắn nhất: chair 4.6 s, kickboard 4.9 s. Đây là lý do chọn chair để test điểm nối vòng lặp.</li></ul>
+    <h4>Không có trong git</h4><p><code>.gitignore</code> loại <code>data/**/*.mp4</code>. Người chạy phải tự giải nén Video_BE.zip; thiếu thì publisher báo lỗi kèm đường dẫn cần đặt file.</p>` },
+  cli: { k: "Máy host", t: "docker compose", html: `
+    <pre>docker compose up -d                 # 4 camera
+CAMERA_COUNT=17 docker compose up -d # 17 camera
+VIDEO_FILES=lpr.mp4,helmet.mp4 docker compose up -d
+docker compose down</pre>
+    <h4>Biến môi trường</h4><ul>
+    <li><code>CAMERA_COUNT</code> (mặc định 4): số camera.</li>
+    <li><code>VIDEO_FILES</code>: danh sách file, cách nhau bằng dấu phẩy. Trống = tất cả file, xếp theo tên.</li>
+    <li><code>RTSP_PORT</code> (mặc định 8554): cổng mở ra host. Test dùng 18554.</li></ul>
+    <h4>Vì sao Docker</h4><p>Cùng một bản ffmpeg + MediaMTX trên Mac, Windows, Ubuntu. Host không cần cài ffmpeg (Homebrew ffmpeg trên máy này thậm chí thiếu drawtext).</p>` },
+  port: { k: "Máy host", t: "localhost:8554", html: `
+    <p>Cổng 8554 của container mediamtx được map ra host, nên có thể mở <code>rtsp://localhost:8554/cam01</code> bằng VLC hay ffplay.</p>
+    <p>Bên trong mạng Docker, các container khác dùng tên service: <code>rtsp://mediamtx:8554/cam01</code>. Backend sau này cũng dùng tên đó.</p>` },
+  script: { k: "Container publisher", t: "publish.sh", html: `
+    <p>Script chính, chạy một lần khi container khởi động.</p>
+    <h4>Các việc theo thứ tự</h4><ul>
+    <li>Lấy danh sách file: từ <code>VIDEO_FILES</code> (kiểm tra từng file có tồn tại) hoặc mọi <code>*.mp4</code> trong <code>/videos</code>, sắp xếp <code>LC_ALL=C sort</code> để thứ tự giống nhau trên mọi máy.</li>
+    <li>Danh sách rỗng hoặc có file sai: in lỗi ra stderr và <code>exit 1</code>.</li>
+    <li>Với mỗi i = 1..CAMERA_COUNT: tên <code>camNN</code>, file <code>files[(i-1) mod n]</code>, in <code>camNN &lt;- file</code>, chạy <code>publish camNN file &amp;</code> ở nền.</li>
+    <li><code>wait</code>: giữ script sống mãi, để container không thoát.</li></ul>
+    <h4>Thiết kế</h4><p><code>set -euo pipefail</code>: lỗi ở đâu dừng ở đó, biến chưa đặt là lỗi.</p>` },
+  loop: { k: "Container publisher", t: "publish() × N", html: `
+<pre>publish() {
+  while true; do
+    if [ -e "$STATE_DIR/$1.stopped" ]; then sleep 0.5; continue; fi
+    ffmpeg ... "$RTSP_BASE/$1" &amp;
+    echo $! &gt; "$STATE_DIR/$1.pid"
+    wait $! || true
+    sleep 1
+  done
+}</pre>
+    <h4>Vì sao cần vòng lặp</h4><ul>
+    <li>ffmpeg có thể thoát (MediaMTX khởi động chậm hơn, mạng chập chờn, bị camctl kill). Vòng lặp tự chạy lại sau 1 s, giống camera thật tự kết nối lại.</li>
+    <li>Mỗi camera một vòng lặp riêng: một camera chết không kéo theo camera khác.</li>
+    <li>Có cờ <code>.stopped</code> thì đứng chờ thay vì chạy ffmpeg. Đây là cách camctl “tắt” một camera.</li>
+    <li>Ghi pid để camctl biết kill process nào.</li></ul>` },
+  ffmpeg: { k: "Container publisher", t: "ffmpeg (publisher)", html: `
+    <p>Mỗi camera là một process ffmpeg đọc file và <b>publish</b> lên MediaMTX. Xem bảng các cờ ở mục 4.</p>
+    <h4>Điểm mấu chốt: <code>-c copy</code></h4><p>Không giải mã. Chỉ lấy các gói H.264 sẵn có trong mp4 và đóng gói lại thành RTP. Vì thế 17 camera gần như không tốn CPU, và backend nhận đúng luồng nén như từ camera thật (cùng GOP, cùng B-frame).</p>
+    <h4>Rủi ro đã kiểm tra</h4><p>Khi <code>-stream_loop</code> quay về đầu file, timestamp có thể bị nhảy khiến bên đọc cảnh báo DTS hoặc ngừng nhận ảnh. Đo thực tế: không xảy ra (xem mục 6).</p>` },
+  state: { k: "Container publisher", t: "/run/cams/", html: `
+    <p>Thư mục trạng thái dùng chung giữa các vòng lặp <code>publish()</code> và lệnh <code>camctl</code>.</p>
+    <ul><li><code>camNN.pid</code>: pid của ffmpeg đang chạy cho camera đó.</li>
+    <li><code>camNN.stopped</code>: có file này = camera đang bị tắt.</li></ul>
+    <h4>Vì sao dùng file</h4><p><code>camctl</code> chạy bằng <code>docker compose exec</code>, là một process mới, không chung bộ nhớ với publish.sh. File là cách đơn giản nhất để hai bên nói chuyện, không cần socket hay signal handler.</p>` },
+  camctl: { k: "Container publisher", t: "camctl", html: `
+<pre>docker compose exec publisher camctl stop cam02
+docker compose exec publisher camctl start cam02</pre>
+    <ul><li><b>stop</b>: tạo <code>cam02.stopped</code>, rồi kill pid trong <code>cam02.pid</code>. ffmpeg thoát, vòng lặp thấy cờ nên không chạy lại. MediaMTX gỡ đường dẫn <code>/cam02</code>.</li>
+    <li><b>start</b>: xoá cờ. Trong ≤ 0.5 s vòng lặp chạy lại ffmpeg, <code>/cam02</code> quay lại.</li>
+    <li>Sai cú pháp: in usage, mã thoát 2.</li></ul>
+    <h4>Dùng cho issue nào</h4><p>#07 (giám sát camera): kiểm tra chuyển trạng thái Đã kết nối → Mất kết nối → Đang kết nối lại, số lần kết nối lại, backoff. #08 (sự kiện / cảnh báo).</p>` },
+  mtx: { k: "Container mediamtx", t: "MediaMTX", html: `
+    <p>RTSP server mã nguồn mở, image <code>bluenviron/mediamtx:1.22.1</code> (ghim phiên bản để kết quả lặp lại được).</p>
+    <h4>Cấu hình (simulator/mediamtx.yml)</h4>
+<pre>rtsp: yes
+rtspTransports: [tcp]
+rtmp: no
+hls: no
+webrtc: no
+srt: no
+paths:
+  all_others:</pre>
+    <ul><li>Tắt mọi giao thức khác: ít cổng, ít thứ chạy nền.</li>
+    <li><code>all_others</code>: chấp nhận publish lên bất kỳ tên đường dẫn nào, nên không phải khai báo từng camNN.</li></ul>
+    <h4>Vai trò</h4><p>Nhận 1 luồng từ publisher, phát lại cho nhiều người đọc cùng lúc (backend, test, VLC) mà publisher không phải làm thêm gì. Giống một camera IP cho nhiều client kết nối.</p>` },
+  paths: { k: "Container mediamtx", t: "Đường dẫn /camNN", html: `
+    <p>Mỗi camera là một đường dẫn RTSP. Đường dẫn chỉ tồn tại khi có publisher đang đẩy luồng lên.</p>
+    <ul><li>Có publisher: đọc được ngay (DESCRIBE trả 200).</li>
+    <li>Publisher ngắt (camctl stop, ffmpeg chết): đường dẫn biến mất, người đọc bị ngắt, đọc mới trả 404. Với backend, đây chính là “camera mất kết nối”.</li>
+    <li>Người đọc mới vào giữa chừng phải chờ keyframe (I-frame) tiếp theo mới giải mã được. GOP chair/helmet 1 s, lpr 4.17 s.</li></ul>` },
+  backend: { k: "Bên đọc (tương lai)", t: "Backend", html: `
+    <p>Chưa có trong issue 01. Từ #02, backend tạo một process ffmpeg cho mỗi camera (ADR 0002):</p>
+<pre>ffmpeg -rtsp_transport tcp -i rtsp://mediamtx:8554/cam01 \
+  -vf fps=15,scale=640:360 -c:v mjpeg -q:v 5 -f image2pipe -</pre>
+    <p>Đây là chỗ <b>giải mã</b> thật sự diễn ra và tốn CPU. Test điểm nối vòng lặp đã chạy đúng lệnh này, nên #02 có thể dùng lại mà không lo luồng bị ngắt ở điểm nối.</p>` },
+  tests: { k: "Bên đọc", t: "pytest tests/compose/test_simulator.py", html: `
+    <ul><li>Fixture <code>simulator</code> (phạm vi session): <code>docker compose up -d --build</code> với project <code>orbro-test</code>, cổng 18554, 4 camera; cuối buổi <code>down</code>.</li>
+    <li><code>probe(path)</code>: chạy ffprobe <b>trong</b> container publisher, trả codec / độ phân giải, hoặc None nếu đường dẫn không tồn tại.</li>
+    <li><code>read_jpeg_stream.py</code>: gửi vào container qua stdin (<code>python -</code>), đọc luồng JPEG, đếm marker EOI <code>FF D9</code>, in JSON thống kê.</li>
+    <li>Không có video thì cả bộ test bị skip kèm hướng dẫn, thay vì báo lỗi khó hiểu.</li></ul>
+<pre>python3 -m pytest tests/compose/test_simulator.py          # ~75 s
+python3 -m pytest tests/compose/test_simulator.py -m "not slow"</pre>` },
+  player: { k: "Bên đọc", t: "VLC / ffplay", html: `
+<pre>ffplay -rtsp_transport tcp rtsp://localhost:8554/cam01
+# hoặc VLC: Media → Open Network Stream</pre>
+    <p>Dùng để nhìn bằng mắt. Không bắt buộc, test không phụ thuộc vào nó.</p>` },
+};
+
+const SCEN = [
+  { name: "Khởi động", steps: [
+    { t: "docker compose up -d", d: "Compose tạo mạng, chạy mediamtx trước (depends_on), rồi build/chạy publisher.", n: ["cli","mtx"], a: ["cli","mtx"],
+      why: "<h3>depends_on chỉ đảm bảo thứ tự khởi động</h3><p>Nó không chờ MediaMTX sẵn sàng. Nếu ffmpeg publish quá sớm và thất bại, vòng lặp publish() sẽ thử lại sau 1 s, nên không cần healthcheck.</p>" },
+    { t: "publish.sh đọc danh sách file", d: "Từ VIDEO_FILES hoặc mọi *.mp4 trong /videos (mount chỉ đọc từ data/b1_streaming).", n: ["videos","script"], a: ["videos","script"],
+      why: "<h3>Sắp xếp LC_ALL=C</h3><p>Thứ tự file không phụ thuộc locale của máy, nên cam03 luôn là fall2 trên Mac, Windows và Ubuntu.</p>" },
+    { t: "Gán file cho từng camera", d: "camNN ← files[(i-1) mod n], in ra log, chạy publish() ở nền.", n: ["script","loop"], a: ["script","loop"],
+      why: "<h3>Quay vòng</h3><p>Cho phép chạy 32 hoặc 64 camera dù chỉ có 17 file: file được dùng lại. Xem mục 3 để thử.</p>" },
+    { t: "Mỗi vòng lặp chạy một ffmpeg", d: "Ghi pid vào /run/cams/camNN.pid.", n: ["loop","ffmpeg","state"], a: ["loop","ffmpeg"],
+      why: "<h3>Một process mỗi camera</h3><p>Cô lập lỗi: một file hỏng chỉ ảnh hưởng camera của nó.</p>" },
+    { t: "ffmpeg publish lên MediaMTX", d: "RTSP ANNOUNCE + RECORD qua TCP, đẩy gói H.264 nguyên vẹn (-c copy) với tốc độ thời gian thực (-re).", n: ["ffmpeg","mtx","paths"], a: ["ffmpeg","paths"],
+      why: "<h3>Chỉ đóng gói lại</h3><p>Không giải mã nên gần như không tốn CPU. Toàn bộ CPU còn lại dành cho backend, giúp số liệu benchmark trung thực.</p>" },
+    { t: "Đường dẫn /camNN sẵn sàng", d: "Backend, test hoặc VLC đọc được qua RTSP.", n: ["paths","backend","tests","player","port"], a: ["paths","tests"],
+      why: "<h3>Một nguồn, nhiều người đọc</h3><p>MediaMTX nhân bản luồng cho mọi người đọc. Publisher chỉ đẩy một lần.</p>" },
+  ]},
+  { name: "Phát liên tục & điểm nối", steps: [
+    { t: "Phát chair.mp4 lên cam01", d: "-re giữ đúng 30 ảnh/s theo timestamp trong file.", n: ["ffmpeg","paths"], a: ["ffmpeg","paths"],
+      why: "<h3>Vì sao cần -re</h3><p>Không có -re, ffmpeg đọc file nhanh nhất có thể: 4.6 s video bị đẩy trong vài trăm ms. Camera thật không bao giờ như vậy.</p>" },
+    { t: "Hết file sau 4.6 s", d: "-stream_loop -1 mở lại file từ đầu và cộng thêm 4.6 s vào mọi timestamp.", n: ["ffmpeg"], a: null,
+      why: "<h3>Điểm nối (loop seam)</h3><p>Nếu timestamp không được cộng dồn, bên đọc thấy thời gian bị lùi (non-monotonic DTS) và có thể bỏ ảnh hoặc treo. Đây là rủi ro lớn nhất của issue 01.</p>" },
+    { t: "Bên đọc giải mã sang JPEG", d: "Test dùng đúng lệnh của ADR 0002: fps=15, scale 640x360, MJPEG.", n: ["paths","tests","backend"], a: ["paths","tests"],
+      why: "<h3>Đo bằng lệnh thật</h3><p>Dùng chính lệnh backend sẽ dùng, nên kết quả áp dụng trực tiếp cho #02.</p>" },
+    { t: "Kết quả: không ngắt", d: "50 s, ~10 điểm nối: 715 ảnh ≈ 15.0 fps, khoảng ngừng lớn nhất 81 ms.", n: ["tests"], a: null,
+      why: "<h3>So với ngưỡng</h3><p>T_run = max(3 s, 5 / FPS camera). Khoảng ngừng 81 ms xa ngưỡng này, nên điểm nối sẽ không bao giờ bị tính là sự cố.</p>" },
+  ]},
+  { name: "Giả lập camera hỏng", steps: [
+    { t: "camctl stop cam02", d: "docker compose exec publisher camctl stop cam02", n: ["cli","camctl"], a: ["cli","camctl"],
+      why: "<h3>Chạy trong container</h3><p>camctl là process mới trong container publisher, nhìn thấy được /run/cams.</p>" },
+    { t: "Tạo cờ cam02.stopped", d: "Ghi cờ trước, rồi mới kill.", n: ["camctl","state"], a: ["camctl","state"],
+      why: "<h3>Thứ tự quan trọng</h3><p>Nếu kill trước, vòng lặp có thể chạy lại ffmpeg trước khi cờ kịp được tạo.</p>" },
+    { t: "Kill ffmpeg của cam02", d: "Đọc pid từ cam02.pid.", n: ["camctl","state","ffmpeg"], a: ["state","ffmpeg"], err: true,
+      why: "<h3>Chỉ cam02</h3><p>Các camera khác có process và vòng lặp riêng, không bị ảnh hưởng. Test kiểm tra cam01 vẫn đọc được.</p>" },
+    { t: "/cam02 biến mất", d: "Publisher ngắt, MediaMTX gỡ đường dẫn; người đang đọc bị ngắt, đọc mới trả 404.", n: ["paths","backend","tests"], a: ["paths","backend"], err: true,
+      why: "<h3>Backend thấy gì (#07)</h3><p>Không còn ảnh mới. Quá T_run thì chuyển sang Mất kết nối, chờ backoff 1→2→4… s rồi Đang kết nối lại.</p>" },
+    { t: "Vòng lặp đứng chờ", d: "publish() thấy cờ, ngủ 0.5 s và kiểm tra lại, không chạy ffmpeg.", n: ["loop","state"], a: ["state","loop"],
+      why: "<h3>Không cần signal</h3><p>Chỉ là kiểm tra file mỗi 0.5 s: đơn giản, dễ hiểu, đủ dùng cho việc giả lập.</p>" },
+    { t: "camctl start cam02", d: "Xoá cờ. Trong ≤ 0.5 s vòng lặp chạy lại ffmpeg, /cam02 quay lại.", n: ["camctl","state","loop","ffmpeg","paths"], a: ["ffmpeg","paths"],
+      why: "<h3>Backend thấy gì (#07)</h3><p>Lần thử kết nối lại tiếp theo thành công: Đã kết nối, số lần kết nối lại +1. Đây là cách test luồng tự kết nối lại mà không cần rút dây mạng.</p>" },
+  ]},
+  { name: "Cấu hình sai", steps: [
+    { t: "Thiếu video", d: "Quên giải nén Video_BE.zip: /videos rỗng.", n: ["videos","script"], a: ["videos","script"], err: true,
+      why: "<h3>Thông báo</h3><p><code>publisher: no .mp4 files in /videos. Unzip Video_BE.zip so the videos are in data/b1_streaming/ on the host.</code></p><p>Container thoát mã 1. <code>docker compose logs publisher</code> cho thấy ngay phải làm gì.</p>" },
+    { t: "VIDEO_FILES có tên sai", d: "VIDEO_FILES=lpr.mp4,nope.mp4", n: ["cli","script"], a: ["cli","script"], err: true,
+      why: "<h3>Thông báo</h3><p><code>publisher: VIDEO_FILES lists nope.mp4 but /videos/nope.mp4 does not exist (host: data/b1_streaming/nope.mp4).</code></p><p>Báo cả đường dẫn trong container lẫn trên host.</p>" },
+    { t: "Dừng sớm, không phát nửa vời", d: "Kiểm tra toàn bộ danh sách trước khi chạy camera nào.", n: ["script"], a: null,
+      why: "<h3>Fail fast</h3><p>Thà không chạy gì còn hơn chạy 3/4 camera rồi để người dùng tự đoán vì sao camera thứ 4 không lên.</p>" },
+  ]},
+  { name: "Tắt", steps: [
+    { t: "docker compose down", d: "Docker gửi SIGTERM cho PID 1 của từng container.", n: ["cli"], a: null,
+      why: "<h3>Vấn đề PID 1</h3><p>Không có init, bash là PID 1. Linux không áp dụng hành vi mặc định cho tín hiệu gửi tới PID 1, nên SIGTERM bị bỏ qua và Docker phải chờ 10 s rồi SIGKILL.</p>" },
+    { t: "tini chuyển tín hiệu", d: "init: true chạy tini làm PID 1, tini gửi SIGTERM xuống cả nhóm process.", n: ["script","loop","ffmpeg"], a: ["script","ffmpeg"],
+      why: "<h3>Kết quả</h3><p><code>down</code> mất ~0.4 s thay vì ~10 s. Chạy test lặp đi lặp lại nhanh hơn nhiều.</p>" },
+    { t: "Mọi đường dẫn biến mất", d: "MediaMTX dừng, mạng compose bị xoá.", n: ["mtx","paths"], a: null, why: "" },
+  ]},
+];
+
+const $ = s => document.querySelector(s);
+const diagram = $("#diagram"), svg = $("#arrows");
+const nodeEl = id => diagram.querySelector(`.node[data-id="${id}"]`);
+
+// Drawer
+function openNode(id) {
+  const n = NODES[id];
+  diagram.querySelectorAll(".node").forEach(e => e.classList.toggle("sel", e.dataset.id === id));
+  $("#dbody").innerHTML = `<div class="k">${n.k}</div><h3>${n.t}</h3>${n.html}`;
+  $("#drawer").classList.add("open");
+}
+function closeDrawer() { $("#drawer").classList.remove("open"); diagram.querySelectorAll(".node.sel").forEach(e => e.classList.remove("sel")); }
+diagram.querySelectorAll(".node").forEach(e => e.addEventListener("click", () => openNode(e.dataset.id)));
+$("#dclose").onclick = closeDrawer;
+
+// Scenario player
+let sc = 0, st = -1;
+function drawArrow(step) {
+  svg.querySelectorAll("path.arr").forEach(p => p.remove());
+  if (!step || !step.a) return;
+  const box = diagram.getBoundingClientRect();
+  const a = nodeEl(step.a[0]).getBoundingClientRect(), b = nodeEl(step.a[1]).getBoundingClientRect();
+  let x1, y1, x2, y2, d;
+  if (Math.abs(a.left - b.left) < 20) { // same lane: arc on the right side
+    x1 = a.right - box.left; y1 = a.top + a.height / 2 - box.top;
+    x2 = b.right - box.left; y2 = b.top + b.height / 2 - box.top;
+    d = `M${x1},${y1} C${x1 + 40},${y1} ${x2 + 40},${y2} ${x2 + 2},${y2}`;
+  } else {
+    const fwd = b.left > a.left;
+    x1 = (fwd ? a.right : a.left) - box.left; y1 = a.top + a.height / 2 - box.top;
+    x2 = (fwd ? b.left : b.right) - box.left; y2 = b.top + b.height / 2 - box.top;
+    const mx = (x1 + x2) / 2;
+    d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+  }
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("class", "arr"); p.setAttribute("d", d); p.setAttribute("fill", "none");
+  p.setAttribute("stroke", step.err ? "#c43d3d" : "#d9822b"); p.setAttribute("stroke-width", "2.5");
+  p.setAttribute("marker-end", step.err ? "url(#ahr)" : "url(#ah)");
+  svg.appendChild(p);
+}
+function render() {
+  const s = SCEN[sc];
+  document.querySelectorAll("#tabs button").forEach((b, i) => b.classList.toggle("on", i === sc));
+  $("#steps").innerHTML = s.steps.map((x, i) =>
+    `<li data-i="${i}" class="${i === st ? "cur" : ""} ${x.err ? "err" : ""}"><span class="n">${i + 1}</span><div><div class="st">${x.t}</div><div class="sd">${x.d}</div></div></li>`).join("");
+  $("#steps").querySelectorAll("li").forEach(li => li.onclick = () => { st = +li.dataset.i; render(); });
+  const step = s.steps[st];
+  diagram.classList.toggle("playing", !!step);
+  diagram.querySelectorAll(".node").forEach(e => {
+    e.classList.toggle("on", !!step && step.n.includes(e.dataset.id));
+    e.classList.toggle("err", !!step && !!step.err);
+  });
+  drawArrow(step);
+  $("#why").innerHTML = step ? (step.why || "<p class='sub'>—</p>") : "<p class='sub'>Bấm một bước (hoặc →) để xem giải thích vì sao.</p>";
+}
+$("#tabs").innerHTML = SCEN.map((s, i) => `<button data-i="${i}">${s.name}</button>`).join("");
+$("#tabs").querySelectorAll("button").forEach(b => b.onclick = () => { sc = +b.dataset.i; st = 0; render(); });
+$("#prev").onclick = () => { st = Math.max(0, st - 1); render(); };
+$("#next").onclick = () => { st = Math.min(SCEN[sc].steps.length - 1, st + 1); render(); };
+$("#stop").onclick = () => { st = -1; render(); };
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "ArrowRight") $("#next").click();
+  if (e.key === "ArrowLeft") $("#prev").click();
+  if (e.key === "Escape") closeDrawer();
+});
+window.addEventListener("resize", () => drawArrow(SCEN[sc].steps[st]));
+render();
+
+// Camera ↔ file mapping (same rule as publish.sh)
+function renderMap() {
+  const count = +$("#cnt").value; $("#cntv").textContent = count;
+  const raw = $("#vf").value.trim();
+  const files = raw ? raw.split(",") : FILES;
+  const bad = raw ? files.filter(f => !FILES.includes(f)) : [];
+  if (bad.length) {
+    $("#cams").innerHTML = "";
+    $("#maperr").textContent = `publisher: VIDEO_FILES lists ${bad[0]} but /videos/${bad[0]} does not exist (host: data/b1_streaming/${bad[0]}).  → container thoát, không camera nào chạy.`;
+    return;
+  }
+  $("#maperr").textContent = "";
+  $("#cams").innerHTML = Array.from({ length: count }, (_, k) => {
+    const name = "cam" + String(k + 1).padStart(2, "0");
+    return `<div class="cam ${k >= files.length ? "rep" : ""}"><b>${name}</b> ← ${files[k % files.length]}</div>`;
+  }).join("");
+}
+$("#cnt").oninput = renderMap; $("#vf").oninput = renderMap;
+renderMap();
+</script>
+</body>
+</html>
