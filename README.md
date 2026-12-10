@@ -31,5 +31,25 @@ Test (chỉ cần Docker, ffprobe/ffmpeg chạy bên trong container):
 
 ```bash
 python3 -m pip install pytest
-python3 -m pytest tests/simulator          # thêm -m "not slow" để bỏ test 50 s
+python3 -m pytest tests/compose/test_simulator.py          # thêm -m "not slow" để bỏ test 50 s
+```
+
+## Backend
+
+Chạy cùng compose ở trên, API ở `http://localhost:8000` (trang thử API: `/docs`).
+
+```bash
+curl -X POST localhost:8000/cameras -H 'Content-Type: application/json' \
+  -d '{"name":"cam01","url":"rtsp://mediamtx:8554/cam01","fps":15,"width":640,"height":360}'
+curl -o snap.jpg localhost:8000/cameras/1/snapshot.jpg   # ảnh mới nhất của camera 1
+```
+
+Địa chỉ RTSP là địa chỉ nhìn từ container backend (`mediamtx:8554`), không phải `localhost`.
+
+Test:
+
+```bash
+python3 -m pip install -r requirements.txt pytest
+python3 -m pytest tests/backend     # cần ffmpeg trên host, không cần Docker
+python3 -m pytest                   # tất cả, gồm test chạy Docker Compose
 ```

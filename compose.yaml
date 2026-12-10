@@ -19,3 +19,20 @@ services:
       - ./data/b1_streaming:/videos:ro
     depends_on:
       - mediamtx
+
+  # API + one ffmpeg worker per camera (ADR 0002). Cameras are stored in SQLite on a volume.
+  backend:
+    build: .
+    init: true
+    command: ["uvicorn", "--factory", "backend.app:main", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      CAMERA_DB: /data/cameras.db
+    volumes:
+      - backend-data:/data
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    depends_on:
+      - mediamtx
+
+volumes:
+  backend-data:

@@ -5,7 +5,7 @@ Nguồn: [PRD 0001](../prd/0001-camera-streaming-system.md). Đánh dấu `[x]` 
 | | # | Issue | Loại | Bị chặn bởi | Mốc demo |
 |---|---|---|---|---|---|
 | [x] | 01 | [Nguồn giả lập](01-source-simulator.md) | AFK | — | `ffprobe` đọc được 4 luồng RTSP |
-| [ ] | 02 | [Tracer bullet backend](02-tracer-bullet-backend.md) | AFK | 01 | `curl` lấy được snapshot JPEG |
+| [x] | 02 | [Tracer bullet backend](02-tracer-bullet-backend.md) | AFK | 01 | `curl` lấy được snapshot JPEG |
 | [ ] | 03 | [Lưới 2x2 live](03-live-grid-2x2.md) | AFK | 02 | **Video lên web** |
 | [ ] | 04 | [CRUD API](04-camera-crud-api.md) | AFK | 02 | `/docs` thử đủ CRUD |
 | [ ] | 05 | [Màn quản trị](05-admin-ui.md) | AFK | 03, 04 | Tạo/sửa/xoá camera trên UI |

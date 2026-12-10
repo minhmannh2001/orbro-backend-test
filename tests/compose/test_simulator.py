@@ -62,7 +62,7 @@ def test_missing_listed_video_fails_naming_the_file(simulator):
 def test_loop_seam_does_not_interrupt_the_jpeg_stream(simulator):
     """chair.mp4 (cam01) is 4.6 s long, so 50 s of reading crosses the loop seam ~10 times."""
     seconds, fps = 50, 15
-    script = (ROOT / "tests" / "simulator" / "read_jpeg_stream.py").read_text()
+    script = (ROOT / "tests" / "compose" / "read_jpeg_stream.py").read_text()
     r = subprocess.run(["docker", "compose", "exec", "-T", "publisher", "python", "-", "rtsp://mediamtx:8554/cam01",
                         str(seconds), str(fps)], cwd=ROOT, env=ENV, input=script, capture_output=True, text=True,
                        timeout=seconds + 60)

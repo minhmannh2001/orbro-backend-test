@@ -13,8 +13,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 VIDEO_DIR = ROOT / "data" / "b1_streaming"
 CAMERA_COUNT = 4
-# Separate project and host port so tests never collide with a running dev stack.
-ENV = {**os.environ, "CAMERA_COUNT": str(CAMERA_COUNT), "RTSP_PORT": "18554", "COMPOSE_PROJECT_NAME": "orbro-test"}
+# Separate project and host ports so tests never collide with a running dev stack.
+ENV = {**os.environ, "CAMERA_COUNT": str(CAMERA_COUNT), "RTSP_PORT": "18554", "BACKEND_PORT": "18000",
+       "COMPOSE_PROJECT_NAME": "orbro-test"}
+BACKEND = "http://localhost:18000"
 
 
 def compose(*args, check=True, timeout=300):
@@ -50,8 +52,8 @@ def wait_for(predicate, timeout, interval=0.5):
 def simulator():
     if not any(VIDEO_DIR.glob("*.mp4")):
         pytest.skip(f"no videos in {VIDEO_DIR}; unzip Video_BE.zip into data/ first")
-    compose("up", "-d", "--build", "mediamtx", "publisher", timeout=900)
+    compose("up", "-d", "--build", timeout=900)
     try:
         yield
     finally:
-        compose("down", "--remove-orphans", check=False)
+        compose("down", "--volumes", "--remove-orphans", check=False)  # also drops the test camera DB
