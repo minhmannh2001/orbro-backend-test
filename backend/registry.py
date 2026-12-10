@@ -11,6 +11,15 @@ class Camera:
     fps: int
     width: int
     height: int
+    enabled: bool = True
+
+
+COLUMNS = "id, name, url, fps, width, height, enabled"
+
+
+def _camera(row) -> Camera:
+    *fields, enabled = row
+    return Camera(*fields, enabled=bool(enabled))
 
 
 class Registry:
@@ -24,15 +33,33 @@ class Registry:
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         self._db.commit()
 
-    def create(self, name, url, fps, width, height) -> Camera:
-        cur = self._db.execute("INSERT INTO cameras (name, url, fps, width, height) VALUES (?, ?, ?, ?, ?)",
-                               (name, url, fps, width, height))
+    def create(self, name, url, fps, width, height, enabled=True) -> Camera:
+        cur = self._db.execute("INSERT INTO cameras (name, url, fps, width, height, enabled) VALUES (?, ?, ?, ?, ?, ?)",
+                               (name, url, fps, width, height, enabled))
         self._db.commit()
-        return Camera(cur.lastrowid, name, url, fps, width, height)
+        return Camera(cur.lastrowid, name, url, fps, width, height, enabled)
+
+    def get(self, camera_id) -> Camera | None:
+        row = self._db.execute(f"SELECT {COLUMNS} FROM cameras WHERE id = ?", (camera_id,)).fetchone()
+        return _camera(row) if row else None
+
+    def update(self, camera_id, **changes) -> Camera | None:
+        """Change some fields; returns the updated camera, or None if it does not exist."""
+        if changes:
+            columns = ", ".join(f"{name} = ?" for name in changes)  # names come from the API model, not the user
+            self._db.execute(f"UPDATE cameras SET {columns}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                             (*changes.values(), camera_id))
+            self._db.commit()
+        return self.get(camera_id)
+
+    def delete(self, camera_id) -> bool:
+        deleted = self._db.execute("DELETE FROM cameras WHERE id = ?", (camera_id,)).rowcount
+        self._db.commit()
+        return deleted > 0
 
     def list(self) -> list[Camera]:
-        rows = self._db.execute("SELECT id, name, url, fps, width, height FROM cameras ORDER BY id")
-        return [Camera(*row) for row in rows]
+        rows = self._db.execute(f"SELECT {COLUMNS} FROM cameras ORDER BY id")
+        return [_camera(row) for row in rows]
 
     def close(self):
         self._db.close()

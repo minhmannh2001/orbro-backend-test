@@ -7,7 +7,7 @@ Nguồn: [PRD 0001](../prd/0001-camera-streaming-system.md). Đánh dấu `[x]` 
 | [x] | 01 | [Nguồn giả lập](01-source-simulator.md) | AFK | — | `ffprobe` đọc được 4 luồng RTSP |
 | [x] | 02 | [Tracer bullet backend](02-tracer-bullet-backend.md) | AFK | 01 | `curl` lấy được snapshot JPEG |
 | [x] | 03 | [Lưới 2x2 live](03-live-grid-2x2.md) | AFK | 02 | **Video lên web** |
-| [ ] | 04 | [CRUD API](04-camera-crud-api.md) | AFK | 02 | `/docs` thử đủ CRUD |
+| [x] | 04 | [CRUD API](04-camera-crud-api.md) | AFK | 02 | `/docs` thử đủ CRUD |
 | [ ] | 05 | [Màn quản trị](05-admin-ui.md) | AFK | 03, 04 | Tạo/sửa/xoá camera trên UI |
 | [ ] | 06 | [FPS ô + bố cục](06-cell-fps-and-layout.md) | AFK | 03 | Đổi FPS ô áp dụng nóng; 8x4 |
 | [ ] | 07 | [Giám sát camera](07-camera-supervision.md) | AFK | 03, 04 | Dừng publisher → tự kết nối lại |

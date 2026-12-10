@@ -1,5 +1,8 @@
 """Helpers shared by the test suites."""
+import os
 import struct
+import subprocess
+import time
 
 
 def jpeg_size(data):
@@ -20,3 +23,20 @@ def pattern_command(camera):
     return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30",
             "-vf", f"fps={camera.fps},scale={camera.width}:{camera.height}", "-c:v", "mjpeg", "-q:v", "5",
             "-f", "image2pipe", "-"]
+
+
+def snapshot(client, camera_id, timeout=10):
+    """Poll until the camera has produced its first frame."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        r = client.get(f"/cameras/{camera_id}/snapshot.jpg")
+        if r.status_code == 200:
+            return r
+        time.sleep(0.1)
+    raise AssertionError(f"no frame for camera {camera_id} within {timeout} s (last: {r.status_code})")
+
+
+def ffmpeg_children():
+    """ffmpeg processes started by this test process (TestClient runs the app in-process)."""
+    r = subprocess.run(["pgrep", "-P", str(os.getpid()), "ffmpeg"], capture_output=True, text=True)
+    return r.stdout.split()

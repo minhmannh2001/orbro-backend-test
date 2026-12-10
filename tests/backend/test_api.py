@@ -3,28 +3,15 @@
 The app runs its real Worker and ffmpeg, but cameras read ffmpeg's lavfi `testsrc` instead of RTSP,
 so these tests need ffmpeg on the host and no Docker.
 """
-import os
-import subprocess
 import time
 
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from helpers import jpeg_size, pattern_command
+from helpers import ffmpeg_children, jpeg_size, pattern_command, snapshot
 
 
 CAMERA = {"name": "Cổng chính", "url": "rtsp://mediamtx:8554/cam01", "fps": 10, "width": 640, "height": 360}
-
-
-def snapshot(client, camera_id, timeout=10):
-    """Poll until the camera has produced its first frame."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        r = client.get(f"/cameras/{camera_id}/snapshot.jpg")
-        if r.status_code == 200:
-            return r
-        time.sleep(0.1)
-    raise AssertionError(f"no frame for camera {camera_id} within {timeout} s (last: {r.status_code})")
 
 
 def test_registered_camera_serves_a_jpeg_at_its_resolution(client):
@@ -54,12 +41,6 @@ def test_camera_survives_restart_and_its_worker_starts_again(tmp_path):
 
     with TestClient(create_app(db, command=pattern_command)) as c:
         assert jpeg_size(snapshot(c, camera_id).content) == (640, 360)
-
-
-def ffmpeg_children():
-    """ffmpeg processes started by this test process (TestClient runs the app in-process)."""
-    r = subprocess.run(["pgrep", "-P", str(os.getpid()), "ffmpeg"], capture_output=True, text=True)
-    return r.stdout.split()
 
 
 def test_shutdown_leaves_no_ffmpeg_child_running(tmp_path):

@@ -18,3 +18,6 @@ class FrameHub:
 
     def latest(self, camera_id: int) -> Frame | None:
         return self._latest.get(camera_id)
+
+    def drop(self, camera_id: int) -> None:
+        self._latest.pop(camera_id, None)
