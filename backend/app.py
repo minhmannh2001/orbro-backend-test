@@ -24,7 +24,7 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
 
     async def start_worker(camera):
         def on_frame(jpeg, frame_id, t_recv):
-            hub.put(camera.id, Frame(jpeg, frame_id, t_recv))
+            hub.put(camera.id, Frame(jpeg, frame_id, t_recv, camera_fps=camera.fps))
 
         workers[camera.id] = worker_class(command(camera), on_frame)
         await workers[camera.id].start()

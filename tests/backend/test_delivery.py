@@ -1,8 +1,10 @@
-"""Delivery (issue 03): one WebSocket per browser tab carries the latest JPEG of every subscribed cell."""
+"""Delivery (issues 03, 06): one WebSocket per browser tab carries the latest JPEG of every subscribed cell,
+each cell at its own FPS."""
 import json
 import struct
+import time
 
-from helpers import jpeg_size
+from helpers import decode, jpeg_size, next_frame
 
 
 def camera(client, fps=10, width=320, height=180):
@@ -10,17 +12,23 @@ def camera(client, fps=10, width=320, height=180):
     return client.post("/cameras", json=body).json()["id"]
 
 
-def decode(message):
-    """Binary frame message: uint16 big-endian header length, JSON header, then the JPEG."""
-    (n,) = struct.unpack(">H", message[:2])
-    return json.loads(message[2:2 + n]), message[2 + n:]
+def collect(ws, seconds):
+    """All messages for `seconds`: (frames as (header, jpeg), JSON messages)."""
+    frames, texts, end = [], [], time.monotonic() + seconds
+    while time.monotonic() < end:
+        msg = ws.receive()
+        if msg.get("bytes") is not None:
+            frames.append(decode(msg["bytes"]))
+        elif msg.get("text") is not None:
+            texts.append(json.loads(msg["text"]))
+    return frames, texts
 
 
 def test_subscribed_cell_receives_the_camera_frames(client):
     cam = camera(client)
     with client.websocket_connect("/ws") as ws:
         ws.send_json({"type": "subscribe", "cell": 0, "camera": cam})
-        header, jpeg = decode(ws.receive_bytes())
+        header, jpeg = next_frame(ws)
 
     assert header["cell"] == 0 and header["camera"] == cam
     assert header["frame_id"] >= 1
@@ -29,7 +37,7 @@ def test_subscribed_cell_receives_the_camera_frames(client):
 
 
 def receive(ws, count):
-    return [decode(ws.receive_bytes()) for _ in range(count)]
+    return [next_frame(ws) for _ in range(count)]
 
 
 def test_each_cell_gets_frames_of_its_own_camera(client):
@@ -54,7 +62,6 @@ def test_a_cell_never_gets_the_same_frame_twice(client):
 
 
 def test_delivery_rate_is_capped_below_a_faster_camera(client):
-    import time
     cam = camera(client, fps=25)
     with client.websocket_connect("/ws") as ws:
         ws.send_json({"type": "subscribe", "cell": 0, "camera": cam})
@@ -62,7 +69,7 @@ def test_delivery_rate_is_capped_below_a_faster_camera(client):
         start = time.monotonic()
         receive(ws, 20)
         rate = 20 / (time.monotonic() - start)
-    assert 7 <= rate <= 11, rate  # delivery runs at 10 fps
+    assert 7 <= rate <= 11, rate  # cells default to 10 fps
 
 
 def test_unsubscribed_cell_stops_receiving_while_others_continue(client):
@@ -75,3 +82,47 @@ def test_unsubscribed_cell_stops_receiving_while_others_continue(client):
         receive(ws, 3)  # may still hold frames sent before the server read the unsubscribe
         cells = [header["cell"] for header, _ in receive(ws, 10)]
     assert set(cells) == {1}, cells
+
+
+def test_two_cells_on_one_camera_each_get_their_own_fps(client):
+    from helpers import ffmpeg_children
+    cam = camera(client, fps=15)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "subscribe", "cell": 0, "camera": cam, "fps": 5})
+        ws.send_json({"type": "subscribe", "cell": 1, "camera": cam, "fps": 25})
+        next_frame(ws), next_frame(ws)
+        frames, texts = collect(ws, 3)
+
+    rate = {c: sum(h["cell"] == c for h, _ in frames) / 3 for c in (0, 1)}
+    assert 4 <= rate[0] <= 6 and 13 <= rate[1] <= 16, rate
+    assert len(ffmpeg_children()) == 1, "both cells share the camera's single ffmpeg"
+
+
+def test_cell_is_told_its_requested_and_effective_fps(client):
+    cam = camera(client, fps=15)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "subscribe", "cell": 1, "camera": cam, "fps": 25})
+        _, texts = collect(ws, 2)
+    assert {"type": "cell", "cell": 1, "requested": 25, "effective": 15} in texts, texts
+
+
+def test_set_fps_applies_without_restarting_ffmpeg_or_pausing_the_picture(client):
+    from helpers import ffmpeg_children
+    cam = camera(client, fps=15)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "subscribe", "cell": 0, "camera": cam, "fps": 25})
+        next_frame(ws)
+        pids = ffmpeg_children()
+        before, _ = collect(ws, 1.5)
+        ws.send_json({"type": "set_fps", "cell": 0, "fps": 5})
+        after, texts = collect(ws, 2)
+        ws.send_json({"type": "set_fps", "cell": 0, "fps": 25})
+        collect(ws, 0.5)
+        ws.send_json({"type": "set_fps", "cell": 0, "fps": 30})  # effective stays 15, only the request changes
+        _, texts2 = collect(ws, 1)
+        assert ffmpeg_children() == pids and len(pids) == 1, "same ffmpeg process before and after"
+    assert len(before) / 1.5 > 12 and 2 * 2 <= len(after) <= 6 * 2, (len(before), len(after))
+    times = [h["t_sent"] for h, _ in before + after]
+    assert max(b - a for a, b in zip(times, times[1:])) < 0.5, "no pause when the FPS changes"
+    assert {"type": "cell", "cell": 0, "requested": 5, "effective": 5} in texts
+    assert {"type": "cell", "cell": 0, "requested": 30, "effective": 15} in texts2

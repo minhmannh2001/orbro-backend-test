@@ -70,6 +70,8 @@ async def main():
     async with websockets.connect("ws://localhost:8000/ws") as ws:
         await ws.send(json.dumps({"type": "subscribe", "cell": 0, "camera": int(sys.argv[1])}))
         msg = await asyncio.wait_for(ws.recv(), 30)
+        while isinstance(msg, str):  # skip JSON control messages ("cell", "stats")
+            msg = await asyncio.wait_for(ws.recv(), 30)
         (n,) = struct.unpack(">H", msg[:2])
         print(json.dumps({**json.loads(msg[2:2 + n]), "jpeg_starts_with_soi": msg[2 + n:2 + n + 2] == b"\\xff\\xd8"}))
 

@@ -1,4 +1,5 @@
 """Helpers shared by the test suites."""
+import json
 import os
 import struct
 import subprocess
@@ -40,3 +41,17 @@ def ffmpeg_children():
     """ffmpeg processes started by this test process (TestClient runs the app in-process)."""
     r = subprocess.run(["pgrep", "-P", str(os.getpid()), "ffmpeg"], capture_output=True, text=True)
     return r.stdout.split()
+
+
+def decode(message):
+    """Binary frame message: uint16 big-endian header length, JSON header, then the JPEG."""
+    (n,) = struct.unpack(">H", message[:2])
+    return json.loads(message[2:2 + n]), message[2 + n:]
+
+
+def next_frame(ws):
+    """The next binary frame message, skipping JSON control messages."""
+    while True:
+        msg = ws.receive()
+        if msg.get("bytes") is not None:
+            return decode(msg["bytes"])

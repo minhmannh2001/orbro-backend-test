@@ -1,8 +1,13 @@
-"""Delivery: one WebSocket per browser tab, carrying the latest JPEG of every subscribed cell.
+"""Delivery: one WebSocket per browser tab, carrying the latest JPEG of every subscribed cell at the cell's FPS.
 
-Browser -> server (JSON): {"type": "subscribe", "cell": 0, "camera": 1} | {"type": "unsubscribe", "cell": 0}
-Server -> browser (binary): uint16 big-endian header length, JSON header
-{cell, camera, frame_id, t_recv, t_sent}, then the JPEG bytes.
+Browser -> server (JSON):
+  {"type": "subscribe", "cell": 0, "camera": 1, "fps": 10}   fps optional
+  {"type": "set_fps", "cell": 0, "fps": 25}                  hot: the worker is not touched
+  {"type": "unsubscribe", "cell": 0}
+Server -> browser:
+  binary: uint16 big-endian header length, JSON header {cell, camera, frame_id, t_recv, t_sent}, then the JPEG
+  JSON {"type": "cell", "cell", "requested", "effective"}    whenever a cell's requested or effective FPS changes
+  JSON {"type": "stats", "cells": {cell: {"sent", "dropped"}}} every second
 """
 import asyncio
 import json
@@ -12,6 +17,9 @@ import time
 from fastapi import WebSocket, WebSocketDisconnect
 
 from backend.hub import FrameHub
+from backend.pacer import CellPacer
+
+TICK = 0.01  # ponytail: fixed 100 Hz scan of all cells; schedule by next due time if many tabs x 32 cells costs too much
 
 
 def frame_message(cell, camera, frame, t_sent):
@@ -20,35 +28,80 @@ def frame_message(cell, camera, frame, t_sent):
     return struct.pack(">H", len(header)) + header + frame.jpeg
 
 
-async def serve(ws: WebSocket, hub: FrameHub, fps: float):
-    """Every 1/fps, send each cell the camera's latest frame if it has not been sent to that cell yet.
+def _fps(value) -> float:
+    return min(max(float(value), 0.1), 60.0)
 
-    Sends are awaited one by one, so a slow browser simply misses frames: nothing queues up.
-    """
+
+async def serve(ws: WebSocket, hub: FrameHub, default_fps: float):
+    """Each cell has its own pacer and at most one message waiting to be sent. If the browser is slower than
+    the cells' FPS, a newer frame replaces the waiting one and the cell's "dropped" count goes up, so memory
+    never grows with a slow client."""
     await ws.accept()
-    cells: dict[int, int] = {}     # cell -> camera id
-    sent: dict[int, int] = {}      # cell -> frame_id last sent
+    cells: dict[int, tuple[int, CellPacer]] = {}   # cell -> (camera id, pacer)
+    pending: dict[int, bytes] = {}                 # cell -> frame message waiting to be sent (at most one)
+    notes: dict[object, str] = {}                  # small JSON messages waiting to be sent, newest per key
+    reported: dict[int, tuple] = {}                # cell -> (requested, effective) last told to the browser
+    stats: dict[int, dict] = {}                    # cell -> {"sent", "dropped"}
+    wake = asyncio.Event()
 
-    async def send_loop():
+    async def tick_loop():
+        next_stats = time.monotonic() + 1
         while True:
-            for cell, camera in list(cells.items()):
+            now = time.monotonic()
+            for cell, (camera, pacer) in list(cells.items()):
                 frame = hub.latest(camera)
-                if frame is not None and sent.get(cell) != frame.frame_id:
-                    await ws.send_bytes(frame_message(cell, camera, frame, time.time()))
-                    sent[cell] = frame.frame_id
-            await asyncio.sleep(1 / fps)
+                if frame is None:
+                    continue
+                fps = (pacer.requested_fps, pacer.effective(frame))
+                if reported.get(cell) != fps:
+                    reported[cell] = fps
+                    notes[cell] = json.dumps({"type": "cell", "cell": cell, "requested": fps[0], "effective": fps[1]})
+                if pacer.take(now, frame):
+                    if cell in pending:
+                        stats[cell]["dropped"] += 1
+                    pending[cell] = frame_message(cell, camera, frame, time.time())
+                wake.set()
+            if now >= next_stats:
+                next_stats = now + 1
+                notes["stats"] = json.dumps({"type": "stats", "cells": stats})
+                wake.set()
+            await asyncio.sleep(TICK)
 
-    sender = asyncio.create_task(send_loop())
+    async def write_loop():
+        while True:
+            await wake.wait()
+            wake.clear()
+            while notes or pending:
+                if notes:
+                    await ws.send_text(notes.pop(next(iter(notes))))
+                else:
+                    cell = next(iter(pending))
+                    message = pending.pop(cell)
+                    await ws.send_bytes(message)
+                    if cell in stats:
+                        stats[cell]["sent"] += 1
+
+    def forget(cell):
+        cells.pop(cell, None), pending.pop(cell, None), reported.pop(cell, None), stats.pop(cell, None)
+
+    tasks = [asyncio.create_task(tick_loop()), asyncio.create_task(write_loop())]
     try:
         while True:
             msg = await ws.receive_json()
-            cell = int(msg["cell"])
-            sent.pop(cell, None)
-            if msg.get("type") == "subscribe":
-                cells[cell] = int(msg["camera"])
-            elif msg.get("type") == "unsubscribe":
-                cells.pop(cell, None)
+            try:
+                cell, kind = int(msg["cell"]), msg.get("type")
+                if kind == "subscribe":
+                    forget(cell)
+                    cells[cell] = (int(msg["camera"]), CellPacer(_fps(msg.get("fps", default_fps))))
+                    stats[cell] = {"sent": 0, "dropped": 0}
+                elif kind == "set_fps" and cell in cells:
+                    cells[cell][1].requested_fps = _fps(msg["fps"])
+                elif kind == "unsubscribe":
+                    forget(cell)
+            except (KeyError, TypeError, ValueError):
+                pass  # a malformed command from the browser is ignored, not fatal
     except WebSocketDisconnect:
         pass
     finally:
-        sender.cancel()
+        for task in tasks:
+            task.cancel()

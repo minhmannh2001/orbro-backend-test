@@ -9,49 +9,88 @@
   body { margin: 0; background: #0f1115; color: #d7dbe2; font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; }
   header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
   header h1 { font-size: 15px; margin: 0; }
+  header select { background: #1c2028; color: inherit; border: 1px solid #3a3f4b; border-radius: 4px; font: inherit; }
   #conn { padding: 2px 8px; border-radius: 10px; background: #3a3f4b; }
   #conn.ok { background: #1f6f4a; } #conn.bad { background: #8a2f2f; }
-  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; padding: 0 12px 12px; }
-  .cell { position: relative; background: #000; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; }
+  .grid { display: grid; gap: 4px; padding: 0 12px 12px; }
+  .cell { position: relative; background: #000; aspect-ratio: 16 / 9; border-radius: 4px; overflow: hidden; }
   .cell canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .bar { position: absolute; top: 0; left: 0; right: 0; display: flex; gap: 8px; align-items: center; padding: 4px 6px;
-         background: linear-gradient(rgba(0,0,0,.65), transparent); }
-  .bar select { background: #1c2028; color: inherit; border: 1px solid #3a3f4b; border-radius: 4px; font: inherit; }
-  .bar .fps { margin-left: auto; font-variant-numeric: tabular-nums; color: #9aa3b2; }
+  .bar { position: absolute; top: 0; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center;
+         padding: 3px 5px; background: linear-gradient(rgba(0,0,0,.7), transparent); font-size: 11px; }
+  .bar select { background: #1c2028; color: inherit; border: 1px solid #3a3f4b; border-radius: 4px; font: inherit; max-width: 45%; }
+  .bar .info { margin-left: auto; font-variant-numeric: tabular-nums; color: #9aa3b2; white-space: nowrap; }
+  .bar .info .capped { color: #e0a040; }
   .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #5b6577; pointer-events: none; }
+  .grid.dense .bar { font-size: 10px; } .grid.dense .bar .info .long { display: none; }
 </style>
 </head>
 <body>
-<header><h1>Lưới camera</h1><span id="conn">đang kết nối…</span></header>
+<header>
+  <h1>Lưới camera</h1>
+  <label>Bố cục <select id="layout"><option>2x2</option><option>3x3</option><option>4x4</option><option>8x4</option></select></label>
+  <span id="conn">đang kết nối…</span>
+</header>
 <div class="grid" id="grid"></div>
 <script>
-// One WebSocket for the whole page. Each cell subscribes to one camera; frames arrive as
-// binary messages: uint16 header length, JSON header {cell, camera, frame_id, t_recv, t_sent}, JPEG.
-const CELLS = 4;
-const saved = JSON.parse(localStorage.getItem("cells") || "null");
+// One WebSocket for the whole page. Each cell subscribes to one camera at its own FPS (cell FPS).
+// Frames: binary, uint16 header length + JSON header {cell, camera, frame_id, t_recv, t_sent} + JPEG.
+// JSON from the server: {type: "cell", cell, requested, effective} and {type: "stats", cells: {cell: {sent, dropped}}}.
+const MAX_CELLS = 32, FPS_CHOICES = [1, 5, 10, 15, 25, 30], DEFAULT_FPS = 10;
+const LAYOUTS = { "2x2": [2, 2], "3x3": [3, 3], "4x4": [4, 4], "8x4": [8, 4] };  // [columns, rows]
+
+// Layout and each cell's {camera, fps} live only in the browser.
+const saved = JSON.parse(localStorage.getItem("grid") || "null")
+  ?? { layout: "2x2", cells: [], firstVisit: true };
 let cameras = [], ws = null;
-const cells = [...Array(CELLS)].map((_, i) => {
+const save = () => localStorage.setItem("grid", JSON.stringify(
+  { layout: layoutSelect.value, cells: cells.map(c => ({ camera: c.camera, fps: c.fps })) }));
+
+const grid = document.getElementById("grid"), layoutSelect = document.getElementById("layout");
+const cells = [...Array(MAX_CELLS)].map((_, i) => {
   const el = document.createElement("div");
   el.className = "cell";
   el.innerHTML = `<canvas></canvas><div class="empty">chưa chọn camera</div>
-    <div class="bar"><select></select><span class="fps"></span></div>`;
-  document.getElementById("grid").append(el);
-  const cell = { i, el, canvas: el.querySelector("canvas"), select: el.querySelector("select"),
-                 fps: el.querySelector(".fps"), empty: el.querySelector(".empty"),
-                 camera: saved ? saved[i] : null, busy: false, count: 0 };
+    <div class="bar"><select class="cam"></select>
+      <select class="fps">${FPS_CHOICES.map(f => `<option value="${f}">${f} fps</option>`).join("")}</select>
+      <span class="info"></span></div>`;
+  grid.append(el);
+  const s = saved.cells[i] || {};
+  const cell = { i, el, canvas: el.querySelector("canvas"), camSelect: el.querySelector(".cam"),
+                 fpsSelect: el.querySelector(".fps"), info: el.querySelector(".info"), empty: el.querySelector(".empty"),
+                 camera: s.camera ?? null, fps: s.fps ?? DEFAULT_FPS, busy: false, count: 0,
+                 requested: null, effective: null, dropped: 0 };
   cell.ctx = cell.canvas.getContext("2d");
-  cell.select.onchange = () => {
-    cell.camera = cell.select.value ? +cell.select.value : null;
-    localStorage.setItem("cells", JSON.stringify(cells.map(c => c.camera)));
-    clear(cell);
-    subscribe(cell);
+  cell.fpsSelect.value = cell.fps;
+  cell.camSelect.onchange = () => {
+    cell.camera = cell.camSelect.value ? +cell.camSelect.value : null;
+    save(); clear(cell); subscribe(cell);
+  };
+  cell.fpsSelect.onchange = () => {  // hot: same camera, same worker, new pace
+    cell.fps = +cell.fpsSelect.value;
+    save(); send({ type: "set_fps", cell: i, fps: cell.fps });
   };
   return cell;
 });
+const visible = c => c.i < LAYOUTS[layoutSelect.value].reduce((a, b) => a * b);
+
+function applyLayout() {
+  const [cols] = LAYOUTS[layoutSelect.value];
+  grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+  grid.classList.toggle("dense", cols > 4);
+  for (const cell of cells) {
+    const was = cell.el.style.display !== "none";
+    cell.el.style.display = visible(cell) ? "" : "none";
+    if (was !== visible(cell)) { clear(cell); subscribe(cell); }  // hidden cells cost nothing on the server
+  }
+}
+layoutSelect.value = saved.layout;
+layoutSelect.onchange = () => { save(); applyLayout(); };
 
 function send(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); }
 function subscribe(cell) {
-  send(cell.camera ? { type: "subscribe", cell: cell.i, camera: cell.camera } : { type: "unsubscribe", cell: cell.i });
+  cell.requested = cell.effective = null; cell.dropped = 0;
+  send(cell.camera && visible(cell) ? { type: "subscribe", cell: cell.i, camera: cell.camera, fps: cell.fps }
+                                    : { type: "unsubscribe", cell: cell.i });
 }
 function clear(cell) {
   cell.ctx.clearRect(0, 0, cell.canvas.width, cell.canvas.height);
@@ -62,18 +101,19 @@ function clear(cell) {
 async function loadCameras() {
   cameras = await (await fetch("/cameras")).json();
   for (const cell of cells) {
-    if (!saved && cell.camera === null && cameras[cell.i]) cell.camera = cameras[cell.i].id;  // first visit: camera i in cell i
+    if (saved.firstVisit && cell.camera === null && cameras[cell.i]) cell.camera = cameras[cell.i].id;  // first visit: camera i in cell i
     if (!cameras.some(c => c.id === cell.camera)) cell.camera = null;
-    cell.select.innerHTML = `<option value="">—</option>` +
+    cell.camSelect.innerHTML = `<option value="">—</option>` +
       cameras.map(c => `<option value="${c.id}">${c.id}. ${c.name.replace(/</g, "&lt;")}</option>`).join("");
-    cell.select.value = cell.camera ?? "";
+    cell.camSelect.value = cell.camera ?? "";
     clear(cell);
   }
+  delete saved.firstVisit;
+  save();
 }
 
 async function draw(data) {
-  const view = new DataView(data);
-  const n = view.getUint16(0);
+  const n = new DataView(data).getUint16(0);
   const header = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 2, n)));
   const cell = cells[header.cell];
   if (!cell || cell.camera !== header.camera || cell.busy) return;  // stale or still drawing: drop it
@@ -92,6 +132,11 @@ async function draw(data) {
   }
 }
 
+function onJson(msg) {
+  if (msg.type === "cell" && cells[msg.cell]) Object.assign(cells[msg.cell], { requested: msg.requested, effective: msg.effective });
+  if (msg.type === "stats") for (const [i, s] of Object.entries(msg.cells)) if (cells[i]) cells[i].dropped = s.dropped;
+}
+
 function connect() {
   const conn = document.getElementById("conn");
   ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
@@ -101,14 +146,24 @@ function connect() {
     await loadCameras().catch(() => {});
     cells.forEach(subscribe);
   };
-  ws.onmessage = e => { if (typeof e.data !== "string") draw(e.data); };
+  ws.onmessage = e => typeof e.data === "string" ? onJson(JSON.parse(e.data)) : draw(e.data);
   ws.onclose = () => {
     conn.textContent = "mất kết nối, thử lại…"; conn.className = "bad";
     setTimeout(connect, 1000);
   };
 }
 
-setInterval(() => cells.forEach(c => { c.fps.textContent = c.camera ? `${c.count} fps` : ""; c.count = 0; }), 1000);
+// Once a second: "requested 25 / effective 15 · 14 fps · dropped 0" (orange when the camera caps the request).
+setInterval(() => cells.forEach(c => {
+  if (!c.camera || !visible(c)) { c.info.textContent = ""; c.count = 0; return; }
+  const want = c.requested == null ? "" : c.requested === c.effective
+    ? `<span class="long">thực tế </span>${c.effective}`
+    : `<span class="capped"><span class="long">yêu cầu </span>${c.requested} / <span class="long">thực tế </span>${c.effective}</span>`;
+  c.info.innerHTML = `${want} · ${c.count} fps · <span class="long">bỏ </span>${c.dropped}`;
+  c.count = 0;
+}), 1000);
+
+applyLayout();
 connect();
 </script>
 </body>

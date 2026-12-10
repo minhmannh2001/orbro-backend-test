@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Issue 06 – FPS ô và bố cục lưới hoạt động thế nào</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #1c2330; --muted: #5b6577; --line: #d5dae3;
+    --host: #6b7a99; --pub: #2f6fde; --mtx: #7b5cd6; --con: #2f9e6e; --hot: #d9822b; --bad: #c43d3d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 1180px; margin: 0 auto; padding: 18px 24px 60px; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 30px 0 8px; }
+  p.sub { color: var(--muted); margin: 0 0 6px; }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: #eef1f6; padding: 1px 4px; border-radius: 4px; }
+  pre { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: #1c2330; color: #e6e9ef; padding: 10px 12px; border-radius: 8px; overflow-x: auto; margin: 8px 0; }
+  .box { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .tldr { border-left: 4px solid var(--pub); }
+
+  /* Diagram */
+  .diagram { position: relative; display: grid; grid-template-columns: 1fr 1.35fr 1fr 1fr; gap: 34px; margin-top: 10px; }
+  .lane { border: 1px dashed var(--line); border-radius: 12px; padding: 8px 10px 10px; background: rgba(255,255,255,.55); }
+  .lane > .lt { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 6px; }
+  .lane.host > .lt { color: var(--host); } .lane.pub > .lt { color: var(--pub); }
+  .lane.mtx > .lt { color: var(--mtx); } .lane.con > .lt { color: var(--con); }
+  .node { position: relative; z-index: 1; background: var(--card); border: 1px solid var(--line); border-radius: 9px; padding: 7px 10px; margin-bottom: 8px; cursor: pointer; transition: border-color .15s, box-shadow .15s, opacity .2s, transform .15s; }
+  .node:last-child { margin-bottom: 0; }
+  .node:hover { border-color: var(--pub); }
+  .node .t { font-weight: 600; font-size: 13px; }
+  .node .d { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .lane.host .node { border-left: 3px solid var(--host); } .lane.pub .node { border-left: 3px solid var(--pub); }
+  .lane.mtx .node { border-left: 3px solid var(--mtx); } .lane.con .node { border-left: 3px solid var(--con); }
+  .node.future { border-style: dashed; }
+  .node.sel { outline: 2px solid var(--pub); }
+  .diagram.playing .node { opacity: .35; }
+  .diagram.playing .node.on { opacity: 1; box-shadow: 0 0 0 3px rgba(217,130,43,.35); transform: translateY(-1px); }
+  .diagram.playing .node.on.err { box-shadow: 0 0 0 3px rgba(196,61,61,.35); }
+  svg#arrows { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; overflow: visible; }
+  .sub-loop { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+  .sub-loop span { font: 10.5px ui-monospace, Menlo, monospace; background: #eef3fd; color: var(--pub); border-radius: 4px; padding: 0 4px; }
+  .sub-loop.m span { background: #f1edfc; color: var(--mtx); }
+
+  /* Scenario player */
+  .scen-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 14px 0 8px; }
+  .scen-tabs button, .ctrl button { border: 1px solid var(--line); background: var(--card); border-radius: 6px; padding: 5px 11px; cursor: pointer; font: inherit; font-size: 13px; }
+  .scen-tabs button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .player { display: grid; grid-template-columns: 1fr 300px; gap: 14px; }
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps li { display: grid; grid-template-columns: 26px 1fr; gap: 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+  .steps li:hover { background: #f1f3f7; }
+  .steps li.cur { background: #fdf3e7; }
+  .steps li.cur.err { background: #fbecec; }
+  .steps .n { width: 22px; height: 22px; border-radius: 50%; background: var(--muted); color: #fff; font-size: 11.5px; font-weight: 700; display: grid; place-items: center; }
+  .steps li.cur .n { background: var(--hot); } .steps li.cur.err .n { background: var(--bad); }
+  .steps .st { font-weight: 600; font-size: 13px; }
+  .steps .sd { font-size: 12.5px; color: var(--muted); }
+  .ctrl { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
+  .ctrl .hint { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .why h3 { font-size: 13px; margin: 0 0 4px; }
+  .why p { margin: 0 0 8px; font-size: 13px; }
+
+  /* Drawer */
+  #drawer { position: fixed; top: 0; right: 0; width: min(460px, 100vw); height: 100vh; background: var(--card); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0,0,0,.08); padding: 18px 20px; overflow-y: auto; transform: translateX(100%); transition: transform .2s; z-index: 10; }
+  #drawer.open { transform: none; }
+  #drawer h3 { margin: 0 0 2px; font-size: 17px; }
+  #drawer .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  #drawer .close { position: absolute; top: 12px; right: 14px; border: 0; background: none; font-size: 20px; cursor: pointer; color: var(--muted); }
+  #drawer h4 { font-size: 13px; margin: 14px 0 4px; }
+  #drawer p, #drawer li { font-size: 13px; }
+  #drawer ul { padding-left: 18px; margin: 4px 0; }
+
+  /* Tables / mapping */
+  table { border-collapse: collapse; width: 100%; font-size: 13px; background: var(--card); }
+  th, td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+  th { background: #eef1f6; font-weight: 600; }
+  .flags td:first-child { white-space: nowrap; }
+  .mapctl { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; font-size: 13px; }
+  .mapctl input[type=text] { width: 260px; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; }
+  .grid-cams { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+  .cam { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; font-size: 12.5px; }
+  .cam b { font-family: ui-monospace, Menlo, monospace; }
+  .cam.rep { background: #f7f3ec; }
+  .maperr { color: var(--bad); font-size: 13px; margin-top: 6px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .ok { color: #2f9e6e; font-weight: 700; }
+  @media (max-width: 900px) { .diagram { grid-template-columns: 1fr 1fr; } .player, .two { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<style>
+  .lane.core > .lt { color: var(--mtx); } .lane.core .node { border-left: 3px solid var(--mtx); }
+  .lane.ext > .lt { color: var(--con); } .lane.ext .node { border-left: 3px solid var(--con); }
+  .lane.api > .lt { color: var(--pub); } .lane.api .node { border-left: 3px solid var(--pub); }
+  .lane.cli > .lt { color: var(--host); } .lane.cli .node { border-left: 3px solid var(--host); }
+  .diagram { grid-template-columns: 0.9fr 1fr 1.2fr 1fr; }
+  .bytes { display: flex; flex-wrap: wrap; gap: 3px 0; font: 11.5px ui-monospace, Menlo, monospace; margin: 6px 0; }
+  .byte { padding: 2px 4px; border: 1px solid transparent; }
+  .byte.j { color: #888; } .byte.a { background: #e6eefc; } .byte.b { background: #efe9fc; } .byte.c { background: #e5f4ec; }
+  .byte.mk { font-weight: 700; }
+  .byte.read { opacity: .35; }
+  .byte.chunkstart { border-left: 2px solid var(--hot); margin-left: 6px; }
+  .byte.next { outline: 2px solid var(--hot); }
+  .lbl { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .out { display: flex; gap: 6px; flex-wrap: wrap; min-height: 26px; }
+  .out span { font: 11.5px ui-monospace, Menlo, monospace; border-radius: 5px; padding: 2px 6px; }
+  .cmd { font: 12.5px/1.9 ui-monospace, Menlo, monospace; background: #1c2330; color: #e6e9ef; padding: 10px 12px; border-radius: 8px; }
+  .cmd span { border-radius: 4px; padding: 1px 3px; cursor: help; }
+  .cmd .s-in { background: #2f4a7a; } .cmd .s-prof { background: #7a4a2f; } .cmd .s-vf { background: #4a2f7a; }
+  .cmd .s-enc { background: #2f6a4f; } .cmd .s-out { background: #6a2f4a; }
+  .form { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; font-size: 13px; margin-bottom: 8px; }
+  .form input, .form select { font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; }
+  .form input[type=number] { width: 72px; }
+  .warn { border-left: 4px solid var(--bad); }
+  td > span[style] { white-space: nowrap; }
+  .flows { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 8px; align-items: start; }
+  .flow { background: rgba(255,255,255,.55); border: 1px dashed var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; align-items: stretch; }
+  .fh { font-weight: 700; font-size: 13.5px; color: var(--c); border-bottom: 2px solid var(--c); padding-bottom: 4px; margin-bottom: 8px; }
+  .fh span { font-weight: 400; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  .fs { background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--mtx); border-radius: 8px; padding: 6px 9px; cursor: pointer; }
+  .fs:hover { border-color: var(--pub); }
+  .fs.ext { border-left-color: var(--con); } .fs.glue { border-left-color: var(--hot); background: #fdf6ec; }
+  .fs .ff { font-size: 10.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .fs .fn { font: 600 12.5px ui-monospace, Menlo, monospace; }
+  .fs .fx { font-size: 11.5px; color: var(--muted); }
+  .fa { position: relative; text-align: center; font: 11px ui-monospace, Menlo, monospace; color: #8a4d0f; padding: 6px 0 10px; }
+  .fa::before { content: ""; display: block; width: 2px; height: 10px; background: var(--hot); margin: 0 auto 3px; }
+  .fa::after { content: "▼"; display: block; color: var(--hot); font-size: 10px; line-height: 1; }
+  .fend { text-align: center; font-size: 12.5px; background: #eef1f6; border-radius: 8px; padding: 6px; }
+  .meet { margin-top: 12px; font-size: 12.5px; background: #fdf3e7; border-radius: 8px; padding: 8px 10px; }
+  @media (max-width: 900px) { .flows { grid-template-columns: 1fr; } }
+</style>
+<style>
+  .lane.brw > .lt { color: var(--host); } .lane.brw .node { border-left: 3px solid var(--host); }
+  .flows4 { grid-template-columns: repeat(4, 1fr); }
+  .tl { font: 11px ui-monospace, Menlo, monospace; }
+  .tl .row { display: grid; grid-template-columns: 110px 1fr; align-items: center; margin: 4px 0; }
+  .tl .lane2 { position: relative; height: 26px; background: #f1f3f7; border-radius: 5px; }
+  .tl .mark { position: absolute; top: 3px; height: 20px; min-width: 14px; border-radius: 3px; font-size: 10px; display: grid; place-items: center; color: #fff; transform: translateX(-50%); padding: 0 2px; }
+  .tl .cam { background: var(--host); } .tl .send { background: var(--con); } .tl .skip { background: #c5cbd6; color: #5b6577; }
+  .tl .draw { background: var(--pub); } .tl .drop { background: var(--bad); }
+  .tl .axis { position: relative; height: 14px; color: var(--muted); }
+  .tl .axis span { position: absolute; transform: translateX(-50%); }
+  .sum { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+  .sum b { font-size: 16px; }
+  .msg { display: flex; flex-wrap: wrap; gap: 0; font: 12px ui-monospace, Menlo, monospace; margin: 8px 0; border-radius: 6px; overflow: hidden; }
+  .msg div { padding: 8px 10px; }
+  .msg .len { background: #6a2f4a; color: #fff; } .msg .hdr { background: #2f4a7a; color: #fff; } .msg .jpg { background: #2f6a4f; color: #fff; flex: 1; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
+</style>
+<style>
+  .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .cmp h3 { margin: 0 0 6px; font-size: 14px; }
+  .cmp ul { margin: 0; padding-left: 18px; font-size: 13px; }
+  .chart { width: 100%; height: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+  .flows3 { grid-template-columns: repeat(3, 1fr); }
+  .proto td:first-child { white-space: nowrap; }
+  .bar-demo { display: inline-flex; gap: 6px; align-items: center; background: #1c2330; color: #d7dbe2; padding: 4px 8px; border-radius: 6px; font: 11px system-ui; }
+  .bar-demo .sel { border: 1px solid #3a3f4b; border-radius: 4px; padding: 0 4px; background: #262b35; }
+  .bar-demo .capped { color: #e0a040; }
+</style>
+<main>
+  <h1>Issue 06: FPS riêng cho từng ô và bố cục lưới tới 8x4</h1>
+  <p class="sub">Bấm vào từng ô để xem đoạn code thật. Chọn kịch bản rồi bấm ← → để đi qua từng bước. Mục 3 và 4 là mô phỏng kéo thả được.</p>
+
+  <div class="box tldr">
+    <b>Một câu:</b> Mỗi Ô giờ chọn được <b>FPS ô</b> riêng (1–30) và đổi lúc nào cũng được mà <b>không restart ffmpeg</b> (Áp dụng nóng).
+    Server dùng một <b>bộ giới hạn FPS</b> cho từng ô để quyết định khi nào gửi ảnh, với FPS thực tế = min(FPS ô, FPS camera, FPS nguồn).
+    Mỗi ô chỉ có <b>một chỗ chờ</b>: client chậm thì ảnh mới thay ảnh cũ và bộ đếm “bỏ” tăng, bộ nhớ không phình.
+    Giao diện chọn được lưới 2x2 / 3x3 / 4x4 / 8x4, nhớ cấu hình 32 ô trong trình duyệt.
+  </div>
+
+  <h2>0. Khác gì so với issue 03?</h2>
+  <div class="cmp">
+    <div class="box"><h3>Issue 03</h3><ul>
+      <li>Mọi ô chung một nhịp 10 fps, cố định.</li>
+      <li>Một vòng lặp vừa quyết định vừa gửi: gửi xong ô này mới tới ô kia. Client chậm làm cả vòng chậm theo.</li>
+      <li>Không biết ảnh nào bị bỏ.</li>
+      <li>Lưới 2x2 cố định, nhớ 4 camera.</li>
+    </ul></div>
+    <div class="box"><h3>Issue 06</h3><ul>
+      <li>Mỗi ô có <code>CellPacer</code> riêng; đổi bằng <code>set_fps</code>, hiệu lực ngay.</li>
+      <li>Tách hai vòng: <b>vòng nhịp</b> (100 lần/s) chỉ đặt ảnh vào chỗ chờ; <b>vòng ghi</b> lấy ra gửi. Mỗi ô tối đa 1 ảnh chờ.</li>
+      <li>Đếm <code>sent</code> / <code>dropped</code> cho từng ô, báo lên mỗi giây.</li>
+      <li>Ô hiện “yêu cầu 25 / thực tế 15”. Lưới tới 8x4, nhớ 32 ô (camera + FPS).</li>
+    </ul></div>
+  </div>
+
+  <h2>1. Luồng dữ liệu, đọc từ trên xuống</h2>
+  <p class="sub">Ba luồng chạy song song trong mỗi kết nối WebSocket. Bấm vào ô để xem code.</p>
+  <div class="flows flows3">
+    <div class="flow">
+      <div class="fh" style="--c: var(--pub)">A. Đổi FPS ô <span>khi người dùng chọn</span></div>
+      <div class="fs" data-code="a1"><div class="ff">index.html</div><div class="fn">fpsSelect.onchange</div><div class="fx">lưu localStorage</div></div>
+      <div class="fa">{"type":"set_fps","cell":1,"fps":25}</div>
+      <div class="fs" data-code="a2"><div class="ff">delivery.py · vòng đọc</div><div class="fn">pacer.requested_fps = 25</div><div class="fx">không đụng Worker / ffmpeg</div></div>
+      <div class="fa">nhịp tiếp theo (≤ 10 ms)</div>
+      <div class="fs" data-code="a3"><div class="ff">pacer.py</div><div class="fn">effective(frame)</div><div class="fx">min(25, camera 15, nguồn ?) = 15</div></div>
+      <div class="fa">(yêu cầu, thực tế) đổi</div>
+      <div class="fs" data-code="a4"><div class="ff">delivery.py</div><div class="fn">notes[cell] = {"type":"cell",…}</div></div>
+      <div class="fa">{"requested":25,"effective":15}</div>
+      <div class="fs" data-code="a5"><div class="ff">index.html</div><div class="fn">onJson → thanh của ô</div><div class="fx">“yêu cầu 25 / thực tế 15” (màu cam)</div></div>
+    </div>
+    <div class="flow">
+      <div class="fh" style="--c: var(--hot)">B. Vòng nhịp <span>mỗi 10 ms</span></div>
+      <div class="fs" data-code="b1"><div class="ff">delivery.py</div><div class="fn">tick_loop()</div><div class="fx">for cell, (camera, pacer) in cells</div></div>
+      <div class="fa">camera id</div>
+      <div class="fs" data-code="b2"><div class="ff">hub.py</div><div class="fn">hub.latest(camera)</div></div>
+      <div class="fa">Frame(…, camera_fps=15, source_fps=None)</div>
+      <div class="fs glue" data-code="b3"><div class="ff">pacer.py</div><div class="fn">pacer.take(now, frame)</div><div class="fx">tới nhịp và frame_id mới?</div></div>
+      <div class="fa">có</div>
+      <div class="fs glue" data-code="b4"><div class="ff">delivery.py</div><div class="fn">pending[cell] = message</div><div class="fx">đã có ảnh chờ → dropped += 1, thay bằng ảnh mới</div></div>
+      <div class="fa">wake.set()</div>
+      <div class="fend">đánh thức vòng ghi (C)</div>
+    </div>
+    <div class="flow">
+      <div class="fh" style="--c: var(--con)">C. Vòng ghi <span>khi có gì để gửi</span></div>
+      <div class="fs" data-code="c1"><div class="ff">delivery.py</div><div class="fn">write_loop()</div><div class="fx">await wake.wait()</div></div>
+      <div class="fa">notes trước, rồi tới pending</div>
+      <div class="fs" data-code="c2"><div class="ff">delivery.py</div><div class="fn">pending.pop(cell)</div><div class="fx">lấy ra = chỗ chờ trống lại</div></div>
+      <div class="fa">header + JPEG</div>
+      <div class="fs" data-code="c3"><div class="ff">delivery.py</div><div class="fn">await ws.send_bytes()</div><div class="fx">client chậm thì chờ ở đây</div></div>
+      <div class="fa">stats[cell]["sent"] += 1</div>
+      <div class="fs" data-code="c4"><div class="ff">index.html</div><div class="fn">draw()</div><div class="fx">như issue 03</div></div>
+      <div class="meet"><b>Vì sao tách B và C:</b> nếu <code>send_bytes</code> chậm, chỉ vòng C phải chờ. Vòng B vẫn chạy đúng nhịp và cứ ghi đè ảnh mới nhất vào chỗ chờ. Vì vậy ảnh tới client luôn mới, chỉ ít hơn.</div>
+    </div>
+  </div>
+
+  <div class="box" style="margin-top:12px">
+    <b>Trạng thái của mỗi kết nối</b> (mới so với issue 03 được đánh dấu ★):
+<pre style="margin-bottom:0">delivery.serve(ws)
+├── cells    = {0: (camera 2, CellPacer(5)), 1: (camera 2, CellPacer(25))}   ★ mỗi ô một bộ giới hạn FPS
+├── pending  = {1: b"…"}                       ★ ô → ảnh đang chờ gửi (tối đa 1 mỗi ô)
+├── notes    = {1: '{"type":"cell",…}', "stats": '…'}   ★ message JSON chờ gửi, mỗi khoá giữ bản mới nhất
+├── reported = {0: (5, 5), 1: (25, 15)}        ★ (yêu cầu, thực tế) đã báo cho trình duyệt
+├── stats    = {0: {"sent": 150, "dropped": 0}, …}     ★
+├── vòng đọc    (hàm chính)    subscribe / set_fps ★ / unsubscribe
+├── tick_loop   (task)         ★ mỗi 10 ms: hỏi pacer, đặt ảnh vào chỗ chờ
+└── write_loop  (task)         ★ gửi notes và pending</pre>
+  </div>
+
+  <h2>2. Các thành phần</h2>
+  <div class="diagram" id="diagram">
+    <svg id="arrows"><defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d9822b"/></marker>
+      <marker id="ahr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c43d3d"/></marker>
+    </defs></svg>
+    <div class="lane brw"><div class="lt">Trình duyệt (index.html)</div>
+      <div class="node" data-id="layout"><div class="t">Bố cục</div><div class="d">2x2 / 3x3 / 4x4 / 8x4</div></div>
+      <div class="node" data-id="cellbar"><div class="t">Thanh của ô</div><div class="d">camera + FPS ô + “yêu cầu / thực tế · fps · bỏ”</div></div>
+      <div class="node" data-id="ls"><div class="t">localStorage “grid”</div><div class="d">bố cục + {camera, fps} của 32 ô</div></div>
+    </div>
+    <div class="lane api"><div class="lt">Delivery: vòng đọc</div>
+      <div class="node" data-id="reader"><div class="t">subscribe / set_fps / unsubscribe</div><div class="d">sửa cells, không đụng worker</div></div>
+    </div>
+    <div class="lane core"><div class="lt">Delivery: hai vòng chạy nền</div>
+      <div class="node" data-id="tick"><div class="t">tick_loop</div><div class="d">10 ms: pacer quyết định, đặt vào chỗ chờ</div></div>
+      <div class="node" data-id="pacer"><div class="t">CellPacer</div><div class="d">min(FPS ô, camera, nguồn); không gửi lại</div></div>
+      <div class="node" data-id="slot"><div class="t">pending (chỗ chờ)</div><div class="d">tối đa 1 ảnh mỗi ô; đè lên = bỏ</div></div>
+      <div class="node" data-id="writer"><div class="t">write_loop</div><div class="d">gửi notes và ảnh</div></div>
+    </div>
+    <div class="lane ext"><div class="lt">Không đổi (issue 02)</div>
+      <div class="node" data-id="hub"><div class="t">Frame Hub</div><div class="d">Frame mang thêm camera_fps, source_fps</div></div>
+      <div class="node" data-id="worker"><div class="t">Worker + ffmpeg</div><div class="d">1 process mỗi camera, FPS ô không chạm tới</div></div>
+    </div>
+  </div>
+
+  <h2>3. Kịch bản từng bước</h2>
+  <div class="scen-tabs" id="tabs"></div>
+  <div class="player">
+    <div class="box">
+      <ol class="steps" id="steps"></ol>
+      <div class="ctrl"><button id="prev">←</button><button id="next">→</button><button id="stop">Bỏ tô sáng</button><span class="hint">phím ← → cũng được</span></div>
+    </div>
+    <div class="box why" id="why"></div>
+  </div>
+
+  <h2>4. Mô phỏng bộ giới hạn FPS (CellPacer)</h2>
+  <div class="box">
+    <p class="sub" style="margin-top:0">Chạy đúng thuật toán của <code>backend/pacer.py</code> trên 2 giây, nhịp quét 10 ms. Hàng 1: ảnh mới vào Hub (theo FPS camera). Hàng 2: ảnh được gửi cho ô.</p>
+    <div class="form">
+      <label>FPS ô yêu cầu <input type="range" id="preq" min="1" max="30" value="25"> <b id="preqv">25</b></label>
+      <label>FPS camera <input type="range" id="pcam" min="1" max="30" value="15"> <b id="pcamv">15</b></label>
+      <label>FPS nguồn <select id="psrc"><option value="">chưa biết (hiện tại)</option><option>10</option><option>24</option><option>29.97</option></select></label>
+    </div>
+    <div class="tl" id="ptl"></div>
+    <div class="sum" id="psum"></div>
+    <p class="sub" id="pnote"></p>
+  </div>
+
+  <h2>5. Mô phỏng client chậm: chỗ chờ 1 ảnh so với hàng đợi</h2>
+  <div class="box">
+    <p class="sub" style="margin-top:0">Server muốn gửi <b id="cwant"></b> ảnh/s, client chỉ nhận được <b id="ccan"></b> ảnh/s. So sánh cách làm hiện tại (mỗi ô 1 chỗ chờ, ảnh mới đè ảnh cũ) với một hàng đợi đơn giản.</p>
+    <div class="form">
+      <label>Số ô <input type="range" id="ccells" min="1" max="16" value="4"> <b id="ccellsv">4</b></label>
+      <label>FPS mỗi ô <input type="range" id="cfps" min="1" max="30" value="15"> <b id="cfpsv">15</b></label>
+      <label>Thời gian gửi một ảnh <input type="range" id="csend" min="5" max="500" value="300"> <b id="csendv">300</b> ms</label>
+    </div>
+    <div class="two">
+      <div><b>Tuổi của ảnh khi tới client</b> (giây)<svg class="chart" id="cage" viewBox="0 0 360 150"></svg></div>
+      <div><b>Số ảnh nằm chờ trong bộ nhớ server</b><svg class="chart" id="cmem" viewBox="0 0 360 150"></svg></div>
+    </div>
+    <div class="legend"><span><i style="background:var(--con)"></i>chỗ chờ 1 ảnh (hiện tại)</span><span><i style="background:var(--bad)"></i>hàng đợi (nếu làm kiểu đơn giản)</span></div>
+    <div class="sum" id="csum"></div>
+  </div>
+
+  <h2>6. Giao thức WebSocket sau issue 06</h2>
+  <table class="proto">
+    <tr><th>Chiều</th><th>Message</th><th>Ý nghĩa</th></tr>
+    <tr><td>trình duyệt → server</td><td><code>{"type":"subscribe","cell":0,"camera":2,"fps":5}</code></td><td><code>fps</code> mới, không bắt buộc (mặc định 10). Giới hạn 0.1–60.</td></tr>
+    <tr><td>trình duyệt → server</td><td><code>{"type":"set_fps","cell":0,"fps":25}</code></td><td><b>Mới.</b> Áp dụng nóng: chỉ đổi pacer của ô.</td></tr>
+    <tr><td>trình duyệt → server</td><td><code>{"type":"unsubscribe","cell":0}</code></td><td>Như cũ. Gửi cả khi ô bị ẩn do đổi bố cục.</td></tr>
+    <tr><td>server → trình duyệt</td><td>nhị phân: độ dài + header + JPEG</td><td>Như cũ.</td></tr>
+    <tr><td>server → trình duyệt</td><td><code>{"type":"cell","cell":1,"requested":25,"effective":15}</code></td><td><b>Mới.</b> Khi yêu cầu hoặc thực tế đổi.</td></tr>
+    <tr><td>server → trình duyệt</td><td><code>{"type":"stats","cells":{"0":{"sent":150,"dropped":0}}}</code></td><td><b>Mới.</b> Mỗi giây.</td></tr>
+  </table>
+  <p class="sub">Message sai (thiếu <code>cell</code>, <code>fps</code> không phải số…) bị bỏ qua, không làm rớt kết nối.</p>
+  <p>Thanh của ô trông như thế này: <span class="bar-demo"><span class="sel">2. cam01 ▾</span><span class="sel">25 fps ▾</span><span><span class="capped">yêu cầu 25 / thực tế 15</span> · 15 fps · bỏ 0</span></span></p>
+
+  <h2>7. Test và kết quả</h2>
+  <table>
+    <tr><th>Ở đâu</th><th>Hành vi</th></tr>
+    <tr><td><code>tests/backend/test_pacer.py</code> (đồng hồ giả)</td><td>Ô 5 fps trên camera 15: gửi ~10 ảnh trong 2 s, cách đều 0.2 s. Không bao giờ lấy lại cùng frame_id. Ô 25 trên camera 15 nhận đủ ảnh mới và không hơn. Công thức min, bỏ qua giá trị chưa biết.</td></tr>
+    <tr><td><code>tests/backend/test_delivery.py</code> (ffmpeg thật)</td><td>Hai ô cùng camera đặt 5 và 25 → 4–6 và 13–16 ảnh/s, 1 process ffmpeg. Ô được báo yêu cầu 25 / thực tế 15. <code>set_fps</code> đổi nhịp ngay, cùng PID ffmpeg, không ngừng hình &gt; 0.5 s; đổi 25 → 30 (thực tế vẫn 15) vẫn báo yêu cầu mới.</td></tr>
+    <tr><td><code>tests/backend/test_slow_client.py</code> (socket giả)</td><td>Gửi mỗi ảnh mất 300 ms, 4 ô × 15 fps: ảnh tới client luôn &lt; 1.5 s tuổi, cả 4 ô vẫn có ảnh, <code>dropped</code> tăng đều. Thử đổi chỗ chờ thành hàng đợi: tuổi ảnh tăng tới 3.7 s và test fail.</td></tr>
+    <tr><td>Chrome (stack Docker)</td><td>Xem bảng dưới.</td></tr>
+  </table>
+  <div class="two" style="margin-top:12px">
+    <div class="box"><b>Trên Chrome</b> <span class="ok">✓</span><br>
+      Ô A (cam01, 5): 5 fps. Ô B (cam01, 25): “yêu cầu 25 / thực tế 15”, 15 fps. 0 ảnh bị bỏ.<br>
+      Chỉ 1 process ffmpeg đọc cam01; đổi FPS ô xong PID vẫn là 9.<br>
+      2x2 → 8x4 → 2x2 rồi reload: 4 ô đầu và ô 20 (chỉ hiện ở 8x4) giữ nguyên camera + FPS.</div>
+    <div class="box"><b>Lỗi tìm ra nhờ test</b><br>
+      Ban đầu thông báo <code>cell</code> chỉ gửi khi <i>thực tế</i> đổi. Đổi 25 → 30 trên camera 15 fps thì thực tế vẫn 15, nên giao diện không biết yêu cầu đã đổi. Đã viết test tái hiện (đỏ), rồi sửa thành so sánh cặp (yêu cầu, thực tế).</div>
+  </div>
+
+  <h2>8. Hai quyết định và việc để sau</h2>
+  <div class="box warn">
+    <ul style="margin:0;padding-left:18px">
+      <li><b>FPS nguồn chưa đo được.</b> Filter <code>fps</code> của ffmpeg luôn xuất đúng FPS camera (nhân đôi ảnh nếu nguồn chậm hơn), nên đếm ảnh không cho biết FPS nguồn. <code>Frame.source_fps</code> đã có chỗ, hiện là <code>None</code> và bị bỏ qua trong công thức. #07 sẽ đọc dòng <code>Stream #0:0: Video: … 29.97 fps</code> trong log khởi động của ffmpeg. Video của đề đều ≥ 29.97 fps nên với FPS camera ≤ 30 kết quả không đổi.</li>
+      <li><b>“Dùng chung byte JPEG”</b> hiểu là không giải mã thêm: mỗi camera 1 ffmpeg dù bao nhiêu ô xem. Mỗi ô vẫn có message riêng (header riêng + cùng đối tượng JPEG), tức chép ~30 KB mỗi lần gửi. Bỏ hẳn việc chép cần đổi định dạng message; để #12 nếu đo thấy đáng.</li>
+      <li><b>Vòng nhịp quét 100 lần/s</b> mọi ô của mọi tab. Rẻ với vài tab × 32 ô; nếu nhiều hơn thì đổi sang hẹn giờ theo thời điểm tới nhịp kế tiếp (đã ghi chú trong code).</li>
+    </ul>
+  </div>
+</main>
+
+<aside id="drawer"><button class="close" id="dclose" aria-label="Đóng">×</button><div id="dbody"></div></aside>
+<script>
+const NODES = {
+  layout: { k: "Trình duyệt", t: "Bố cục", html: `<pre>const LAYOUTS = { "2x2": [2, 2], "3x3": [3, 3], "4x4": [4, 4], "8x4": [8, 4] };  // [cột, hàng]</pre>
+    <p>Trang luôn tạo đủ 32 ô; bố cục chỉ quyết định bao nhiêu ô được hiện. Ô bị ẩn thì gửi <code>unsubscribe</code> nên server không tốn gì cho nó; hiện lại thì <code>subscribe</code> lại với camera + FPS đã nhớ.</p>
+    <p>Lưới 8 cột dùng chữ nhỏ hơn và giấu bớt chữ “yêu cầu / thực tế / bỏ”.</p>` },
+  cellbar: { k: "Trình duyệt", t: "Thanh của ô", html: `<p>Hai dropdown: camera và FPS ô (1, 5, 10, 15, 25, 30). Bên phải, cập nhật mỗi giây:</p>
+    <ul><li><b>thực tế 10</b> khi yêu cầu bằng thực tế.</li>
+    <li><b style="color:#b8741a">yêu cầu 25 / thực tế 15</b> (màu cam) khi FPS camera giới hạn yêu cầu.</li>
+    <li><b>15 fps</b>: số ảnh trình duyệt thực sự vẽ trong giây vừa rồi.</li>
+    <li><b>bỏ 0</b>: số ảnh server đã bỏ cho ô này vì client chưa nhận kịp.</li></ul>` },
+  ls: { k: "Trình duyệt", t: "localStorage “grid”", html: `<pre>{"layout": "2x2",
+ "cells": [{"camera": 2, "fps": 5}, {"camera": 2, "fps": 25}, … 32 ô]}</pre>
+    <p>Lưu ở trình duyệt theo PRD (không lưu bố cục ở server). Thay cho khoá <code>cells</code> của issue 03; lần đầu mở trang, ô i vẫn tự nhận camera thứ i.</p>` },
+  reader: { k: "Delivery", t: "vòng đọc", html: `<pre>cell, kind = int(msg["cell"]), msg.get("type")
+if kind == "subscribe":
+    forget(cell)
+    cells[cell] = (int(msg["camera"]), CellPacer(_fps(msg.get("fps", default_fps))))
+    stats[cell] = {"sent": 0, "dropped": 0}
+elif kind == "set_fps" and cell in cells:
+    cells[cell][1].requested_fps = _fps(msg["fps"])     # áp dụng nóng
+elif kind == "unsubscribe":
+    forget(cell)</pre><p>Lỗi định dạng (<code>KeyError</code>, <code>TypeError</code>, <code>ValueError</code>) bị bỏ qua thay vì làm rớt kết nối. <code>_fps</code> kẹp giá trị trong 0.1–60.</p>` },
+  tick: { k: "Delivery", t: "tick_loop", html: `<pre>while True:
+    now = time.monotonic()
+    for cell, (camera, pacer) in list(cells.items()):
+        frame = hub.latest(camera)
+        if frame is None:
+            continue
+        fps = (pacer.requested_fps, pacer.effective(frame))
+        if reported.get(cell) != fps:
+            reported[cell] = fps
+            notes[cell] = json.dumps({"type": "cell", …})
+        if pacer.take(now, frame):
+            if cell in pending:
+                stats[cell]["dropped"] += 1
+            pending[cell] = frame_message(cell, camera, frame, time.time())
+        wake.set()
+    …stats mỗi giây…
+    await asyncio.sleep(TICK)   # 0.01</pre><p>Không bao giờ chờ mạng, nên luôn chạy đúng nhịp.</p>` },
+  pacer: { k: "Delivery", t: "CellPacer", html: `<pre>def effective(self, frame):
+    return min(f for f in (self.requested_fps, frame.camera_fps, frame.source_fps) if f)
+
+def take(self, now, frame):
+    if frame.frame_id == self._last_frame_id or now &lt; self._next_due:
+        return False
+    interval = 1 / self.effective(frame)
+    self._next_due = (self._next_due + interval if now - self._next_due &lt; interval
+                      else now + interval)
+    self._last_frame_id = frame.frame_id
+    return True</pre>
+    <p>Hàm thuần: thời gian được truyền vào, nên test bằng đồng hồ giả, không cần chờ thật.</p>
+    <p><b>Nhịp:</b> khi theo kịp thì cộng dồn <code>interval</code> vào mốc cũ để nhịp trung bình đúng (15 fps ra đúng 15, không bị làm tròn theo bước 10 ms thành 14.3). Sau một lúc không có ảnh mới thì bắt đầu nhịp mới từ hiện tại, không gửi dồn để đuổi kịp.</p>` },
+  slot: { k: "Delivery", t: "pending (chỗ chờ)", html: `<pre>pending: dict[int, bytes] = {}   # ô -> ảnh chờ gửi (tối đa một)</pre>
+    <p>Gán vào khoá đã có thì <b>đè</b>: ảnh cũ chưa kịp gửi bị bỏ và <code>dropped</code> tăng. Số ảnh nằm trong bộ nhớ không bao giờ vượt quá số ô, dù client chậm tới đâu. Thử ở mục 5.</p>` },
+  writer: { k: "Delivery", t: "write_loop", html: `<pre>while True:
+    await wake.wait()
+    wake.clear()
+    while notes or pending:
+        if notes:
+            await ws.send_text(notes.pop(next(iter(notes))))
+        else:
+            cell = next(iter(pending))
+            message = pending.pop(cell)
+            await ws.send_bytes(message)
+            stats[cell]["sent"] += 1</pre>
+    <p>Message JSON nhỏ được ưu tiên. Ảnh được lấy theo thứ tự ô vào chỗ chờ; ô vừa gửi xong sẽ xếp cuối khi có ảnh mới, nên các ô được phục vụ lần lượt.</p>` },
+  hub: { k: "Issue 02", t: "Frame Hub", html: `<pre>@dataclass(frozen=True)
+class Frame:
+    jpeg: bytes
+    frame_id: int
+    t_recv: float
+    camera_fps: int | None = None      # Worker được yêu cầu bao nhiêu
+    source_fps: float | None = None    # camera thật sự gửi bao nhiêu (#07)</pre>
+    <p><code>on_frame</code> trong <code>app.py</code> gắn <code>camera_fps=camera.fps</code> vào mỗi ảnh, nên Delivery biết FPS camera mà không phải hỏi SQLite 100 lần/giây. Sau PATCH đổi FPS camera, worker mới gắn giá trị mới.</p>` },
+  worker: { k: "Issue 02", t: "Worker + ffmpeg", html: `<p>Không đổi. Đổi FPS ô không chạm tới worker; chỉ đổi FPS camera (PATCH, issue 04) mới restart ffmpeg.</p>
+    <p>Đây là ranh giới quan trọng: <b>FPS camera</b> quyết định ffmpeg làm bao nhiêu việc; <b>FPS ô</b> chỉ quyết định gửi bao nhiêu ảnh đã có sẵn.</p>` },
+};
+
+const CODE = {
+  a1: ["index.html", "fpsSelect.onchange", `<pre>cell.fpsSelect.onchange = () => {   // áp dụng nóng: cùng camera, cùng worker, nhịp mới
+  cell.fps = +cell.fpsSelect.value;
+  save(); send({ type: "set_fps", cell: i, fps: cell.fps });
+};</pre>`],
+  a2: ["delivery.py", "set_fps", NODES.reader.html],
+  a3: ["pacer.py", "effective(frame)", NODES.pacer.html],
+  a4: ["delivery.py", "báo (yêu cầu, thực tế)", `<pre>fps = (pacer.requested_fps, pacer.effective(frame))
+if reported.get(cell) != fps:
+    reported[cell] = fps
+    notes[cell] = json.dumps({"type": "cell", "cell": cell, "requested": fps[0], "effective": fps[1]})</pre>
+    <p>So sánh <b>cặp</b> giá trị. Bản đầu chỉ so “thực tế”, nên đổi 25 → 30 trên camera 15 fps (thực tế vẫn 15) thì giao diện không được báo. Test đã bắt lỗi này.</p>`],
+  a5: ["index.html", "onJson", `<pre>function onJson(msg) {
+  if (msg.type === "cell") Object.assign(cells[msg.cell], { requested: msg.requested, effective: msg.effective });
+  if (msg.type === "stats") for (const [i, s] of Object.entries(msg.cells)) cells[i].dropped = s.dropped;
+}</pre>`],
+  b1: ["delivery.py", "tick_loop()", NODES.tick.html],
+  b2: ["hub.py", "hub.latest(camera)", NODES.hub.html],
+  b3: ["pacer.py", "take(now, frame)", NODES.pacer.html],
+  b4: ["delivery.py", "chỗ chờ", NODES.slot.html],
+  c1: ["delivery.py", "write_loop()", NODES.writer.html],
+  c2: ["delivery.py", "lấy ra khỏi chỗ chờ", NODES.writer.html],
+  c3: ["delivery.py", "send_bytes", `<p>Nếu trình duyệt hoặc mạng chậm, <code>await ws.send_bytes()</code> chờ ở đây. Trong lúc đó <code>tick_loop</code> vẫn chạy và đè ảnh mới hơn vào chỗ chờ.</p>`],
+  c4: ["index.html", "draw()", `<p>Như issue 03: tách header, <code>createImageBitmap</code>, vẽ canvas, <code>bitmap.close()</code>; ô đang bận vẽ thì bỏ ảnh. Thêm: đếm số ảnh vẽ được mỗi giây để hiện “15 fps”.</p>`],
+};
+
+const SCEN = [
+  { name: "Đổi FPS ô (áp dụng nóng)", steps: [
+    { t: "Chọn 25 fps cho ô 1", d: "Lưu vào localStorage, gửi set_fps.", n: ["cellbar","ls"], a: ["cellbar","reader"], why: "<h3>Không qua API camera</h3><p>FPS ô là việc của từng màn hình, không phải cấu hình camera, nên không lưu ở server.</p>" },
+    { t: "Pacer đổi giá trị yêu cầu", d: "cells[1][1].requested_fps = 25.", n: ["reader","pacer"], a: ["reader","pacer"], why: "<h3>Worker không biết gì</h3><p>Không restart ffmpeg, không ngắt hình. Đã kiểm tra: PID giữ nguyên, không có khoảng ngừng &gt; 0.5 s.</p>" },
+    { t: "Nhịp kế tiếp tính lại", d: "effective = min(25, camera 15) = 15.", n: ["tick","pacer","hub"], a: ["hub","tick"], why: "" },
+    { t: "Báo cho trình duyệt", d: "{type: cell, requested: 25, effective: 15}.", n: ["tick","writer","cellbar"], a: ["writer","cellbar"], why: "<h3>Vì sao phải báo</h3><p>Người dùng chọn 25 nhưng chỉ nhận 15: giao diện phải nói rõ là bị FPS camera giới hạn, không phải lỗi.</p>" },
+  ]},
+  { name: "Hai ô cùng một camera", steps: [
+    { t: "Ô 0: cam01 @ 5, ô 1: cam01 @ 25", d: "Hai subscribe, hai pacer.", n: ["cellbar","reader","pacer"], a: ["reader","pacer"], why: "" },
+    { t: "Một ffmpeg", d: "Cả hai đọc cùng Frame trong Hub.", n: ["worker","hub"], a: ["worker","hub"], why: "<h3>Không giải mã thêm</h3><p>Thêm ô xem cùng camera chỉ tốn công gửi, không tốn công giải mã. Đã kiểm tra: 1 process cho cam01.</p>" },
+    { t: "Mỗi pacer một nhịp", d: "Ô 0 lấy 1/3 số ảnh; ô 1 lấy mọi ảnh mới (15/s).", n: ["tick","pacer","slot"], a: ["tick","slot"], why: "<h3>Kết quả đo</h3><p>Ô 0: 4–6 ảnh/s. Ô 1: 13–16 ảnh/s.</p>" },
+  ]},
+  { name: "Client chậm", steps: [
+    { t: "send_bytes mất 300 ms", d: "write_loop đứng chờ.", n: ["writer"], a: null, err: true, why: "" },
+    { t: "tick_loop vẫn chạy đúng nhịp", d: "Pacer vẫn quyết định gửi 15 ảnh/s cho mỗi ô.", n: ["tick","pacer"], a: ["pacer","tick"], why: "<h3>Hai vòng tách rời</h3><p>Ở issue 03 chỉ có một vòng, nên mạng chậm làm cả việc quyết định chậm theo.</p>" },
+    { t: "Ảnh mới đè ảnh cũ", d: "Chỗ chờ đã có ảnh → dropped += 1, thay bằng ảnh mới.", n: ["tick","slot"], a: ["tick","slot"], err: true, why: "<h3>Bộ nhớ cố định</h3><p>Tối đa 1 ảnh mỗi ô. Thử ở mục 5 để thấy hàng đợi sẽ phình thế nào.</p>" },
+    { t: "Client nhận ảnh mới, ít hơn", d: "Tuổi ảnh không tăng; stats báo dropped.", n: ["writer","cellbar"], a: ["writer","cellbar"], why: "<h3>Đo bằng test</h3><p>4 ô × 15 fps, 300 ms mỗi lần gửi: tuổi ảnh luôn &lt; 1.5 s; đổi sang hàng đợi thì lên 3.7 s và tăng mãi.</p>" },
+  ]},
+  { name: "Đổi bố cục 2x2 → 8x4", steps: [
+    { t: "Chọn 8x4", d: "Hiện 32 ô, lưu layout.", n: ["layout","ls"], a: ["layout","ls"], why: "" },
+    { t: "Ô vừa hiện thì subscribe", d: "Với camera + FPS đã nhớ trong localStorage.", n: ["layout","cellbar","reader"], a: ["cellbar","reader"], why: "<h3>Ô trống</h3><p>Ô chưa chọn camera gửi unsubscribe, không tốn gì.</p>" },
+    { t: "Quay về 2x2", d: "28 ô bị ẩn gửi unsubscribe; cấu hình vẫn nằm trong localStorage.", n: ["layout","reader","ls"], a: ["layout","reader"], why: "<h3>Đã kiểm tra</h3><p>Ô 20 (cam 1 @ 1 fps) chỉ hiện ở 8x4: về 2x2 rồi reload, sang lại 8x4 vẫn còn.</p>" },
+  ]},
+];
+
+const $ = s => document.querySelector(s);
+const diagram = $("#diagram"), svg = $("#arrows");
+const nodeEl = id => diagram.querySelector(`.node[data-id="${id}"]`);
+
+function openNode(id) {
+  const n = NODES[id];
+  diagram.querySelectorAll(".node").forEach(e => e.classList.toggle("sel", e.dataset.id === id));
+  $("#dbody").innerHTML = `<div class="k">${n.k}</div><h3>${n.t}</h3>${n.html}`;
+  $("#drawer").classList.add("open");
+}
+function closeDrawer() { $("#drawer").classList.remove("open"); diagram.querySelectorAll(".node.sel").forEach(e => e.classList.remove("sel")); }
+diagram.querySelectorAll(".node").forEach(e => e.addEventListener("click", () => openNode(e.dataset.id)));
+$("#dclose").onclick = closeDrawer;
+
+let sc = 0, st = -1;
+function drawArrow(step) {
+  svg.querySelectorAll("path.arr").forEach(p => p.remove());
+  if (!step || !step.a) return;
+  const box = diagram.getBoundingClientRect();
+  const a = nodeEl(step.a[0]).getBoundingClientRect(), b = nodeEl(step.a[1]).getBoundingClientRect();
+  let x1, y1, x2, y2, d;
+  if (Math.abs(a.left - b.left) < 20) {
+    x1 = a.right - box.left; y1 = a.top + a.height / 2 - box.top;
+    x2 = b.right - box.left; y2 = b.top + b.height / 2 - box.top;
+    d = `M${x1},${y1} C${x1 + 40},${y1} ${x2 + 40},${y2} ${x2 + 2},${y2}`;
+  } else {
+    const fwd = b.left > a.left;
+    x1 = (fwd ? a.right : a.left) - box.left; y1 = a.top + a.height / 2 - box.top;
+    x2 = (fwd ? b.left : b.right) - box.left; y2 = b.top + b.height / 2 - box.top;
+    const mx = (x1 + x2) / 2;
+    d = `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+  }
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("class", "arr"); p.setAttribute("d", d); p.setAttribute("fill", "none");
+  p.setAttribute("stroke", step.err ? "#c43d3d" : "#d9822b"); p.setAttribute("stroke-width", "2.5");
+  p.setAttribute("marker-end", step.err ? "url(#ahr)" : "url(#ah)");
+  svg.appendChild(p);
+}
+function render() {
+  const s = SCEN[sc];
+  document.querySelectorAll("#tabs button").forEach((b, i) => b.classList.toggle("on", i === sc));
+  $("#steps").innerHTML = s.steps.map((x, i) =>
+    `<li data-i="${i}" class="${i === st ? "cur" : ""} ${x.err ? "err" : ""}"><span class="n">${i + 1}</span><div><div class="st">${x.t}</div><div class="sd">${x.d}</div></div></li>`).join("");
+  $("#steps").querySelectorAll("li").forEach(li => li.onclick = () => { st = +li.dataset.i; render(); });
+  const step = s.steps[st];
+  diagram.classList.toggle("playing", !!step);
+  diagram.querySelectorAll(".node").forEach(e => {
+    e.classList.toggle("on", !!step && step.n.includes(e.dataset.id));
+    e.classList.toggle("err", !!step && !!step.err);
+  });
+  drawArrow(step);
+  $("#why").innerHTML = step ? (step.why || "<p class='sub'>—</p>") : "<p class='sub'>Bấm một bước (hoặc →) để xem giải thích vì sao.</p>";
+}
+$("#tabs").innerHTML = SCEN.map((s, i) => `<button data-i="${i}">${s.name}</button>`).join("");
+$("#tabs").querySelectorAll("button").forEach(b => b.onclick = () => { sc = +b.dataset.i; st = 0; render(); });
+$("#prev").onclick = () => { st = Math.max(0, st - 1); render(); };
+$("#next").onclick = () => { st = Math.min(SCEN[sc].steps.length - 1, st + 1); render(); };
+$("#stop").onclick = () => { st = -1; render(); };
+document.addEventListener("keydown", e => {
+  if (["INPUT", "SELECT"].includes(e.target.tagName)) return;
+  if (e.key === "ArrowRight") $("#next").click();
+  if (e.key === "ArrowLeft") $("#prev").click();
+  if (e.key === "Escape") closeDrawer();
+});
+window.addEventListener("resize", () => drawArrow(SCEN[sc].steps[st]));
+render();
+document.querySelectorAll(".fs").forEach(el => el.addEventListener("click", () => {
+  const [k, t, html] = CODE[el.dataset.code];
+  diagram.querySelectorAll(".node.sel").forEach(e => e.classList.remove("sel"));
+  $("#dbody").innerHTML = `<div class="k">${k}</div><h3>${t}</h3>${html}`;
+  $("#drawer").classList.add("open");
+}));
+
+// --- Section 4: CellPacer, same algorithm as backend/pacer.py, 10 ms ticks ---
+function pacerSim() {
+  const req = +$("#preq").value, cam = +$("#pcam").value, srcRaw = $("#psrc").value, src = srcRaw ? +srcRaw : null;
+  $("#preqv").textContent = req; $("#pcamv").textContent = cam;
+  const T = 2, eff = Math.min(...[req, cam, src].filter(Boolean));
+  let nextDue = 0, last = null;
+  const hub = [], sent = [];
+  for (let k = 0; k / cam < T; k++) hub.push({ t: k / cam, id: k + 1 });
+  for (let i = 0; i < T * 100; i++) {
+    const now = i / 100, frame = hub.filter(f => f.t <= now + 1e-9).pop();
+    if (!frame || frame.id === last || now < nextDue - 1e-9) continue;
+    const interval = 1 / eff;
+    nextDue = now - nextDue < interval ? nextDue + interval : now + interval;
+    last = frame.id;
+    sent.push({ t: now, id: frame.id });
+  }
+  const pct = t => (t / T * 100).toFixed(2) + "%";
+  const row = (label, marks, cls) => `<div class="row"><div>${label}</div><div class="lane2">${marks.map(m =>
+    `<div class="mark ${cls}" style="left:${pct(m.t)}">${m.id}</div>`).join("")}</div></div>`;
+  $("#ptl").innerHTML = row("Hub (ffmpeg)", hub, "cam") + row("Gửi cho ô", sent, "send") +
+    `<div class="row"><div></div><div class="axis">${[0, 0.5, 1, 1.5, 2].map(t => `<span style="left:${pct(t)}">${t} s</span>`).join("")}</div></div>`;
+  $("#psum").innerHTML = `<span>Yêu cầu: <b>${req}</b></span><span>Thực tế = min(${req}, ${cam}${src ? ", " + src : ""}) = <b>${+eff.toFixed(2)}</b></span><span>Đã gửi: <b>${sent.length / T}</b> ảnh/s</span>`;
+  $("#pnote").textContent = src && src < cam
+    ? "Nguồn chậm hơn FPS camera: ffmpeg nhân đôi ảnh cho đủ FPS camera, nên Hub vẫn có ảnh mới đều. Chỉ khi biết FPS nguồn (#07) thì pacer mới tránh gửi ảnh trùng nội dung."
+    : req > cam ? "Ô yêu cầu nhiều hơn camera có: ô nhận mọi ảnh mới, không ảnh nào bị gửi hai lần. Giao diện hiện màu cam."
+    : "Ô yêu cầu ít hơn camera: pacer chọn ảnh theo nhịp đều, bỏ qua các ảnh ở giữa.";
+}
+["#preq", "#pcam", "#psrc"].forEach(id => $(id).oninput = pacerSim);
+pacerSim();
+
+// --- Section 5: one pending slot per cell vs a plain queue (1 ms steps, 10 s) ---
+function slowSim() {
+  const n = +$("#ccells").value, fps = +$("#cfps").value, sendMs = +$("#csend").value, T = 10000;
+  $("#ccellsv").textContent = n; $("#cfpsv").textContent = fps; $("#csendv").textContent = sendMs;
+  $("#cwant").textContent = n * fps; $("#ccan").textContent = +(1000 / sendMs).toFixed(1);
+  const run = slot => {
+    const next = Array(n).fill(0), pending = new Map(), queue = [];
+    let busyUntil = 0, dropped = 0, delivered = 0;
+    const age = [], mem = [];
+    for (let t = 0; t <= T; t++) {
+      for (let c = 0; c < n; c++) if (t >= next[c]) {
+        next[c] += 1000 / fps;
+        const msg = { c, born: t };
+        if (slot) { if (pending.has(c)) dropped++; pending.set(c, msg); } else queue.push(msg);
+      }
+      if (t >= busyUntil) {
+        let msg = null;
+        if (slot && pending.size) { const c = pending.keys().next().value; msg = pending.get(c); pending.delete(c); }
+        if (!slot && queue.length) msg = queue.shift();
+        if (msg) { busyUntil = t + sendMs; delivered++; age.push({ t: t + sendMs, v: (t + sendMs - msg.born) / 1000 }); }
+      }
+      if (t % 100 === 0) mem.push({ t, v: slot ? pending.size : queue.length });
+    }
+    return { age: age.filter(a => a.t <= T), mem, dropped, delivered };
+  };
+  const a = run(true), b = run(false);
+  const chart = (svg, s1, s2) => {
+    const W = 360, H = 150, max = Math.max(1, ...s1.map(p => p.v), ...s2.map(p => p.v));
+    const x = t => 30 + t / T * (W - 40), y = v => H - 20 - v / max * (H - 30);
+    const line = (s, color) => `<polyline fill="none" stroke="${color}" stroke-width="2" points="${s.map(p => `${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ")}"/>`;
+    $(svg).innerHTML = [0, max / 2, max].map(v => `<line x1="30" x2="${W - 10}" y1="${y(v)}" y2="${y(v)}" stroke="#eef1f6"/><text x="26" y="${y(v) + 3}" font-size="9" text-anchor="end" fill="#5b6577">${+v.toFixed(1)}</text>`).join("") +
+      [0, 5, 10].map(s => `<text x="${x(s * 1000)}" y="${H - 6}" font-size="9" text-anchor="middle" fill="#5b6577">${s} s</text>`).join("") +
+      line(s2, "#c43d3d") + line(s1, "#2f9e6e");
+  };
+  chart("#cage", a.age, b.age);
+  chart("#cmem", a.mem, b.mem);
+  const lastAge = s => s.length ? s[s.length - 1].v.toFixed(2) : "–";
+  $("#csum").innerHTML = `<span>Chỗ chờ: tuổi ảnh cuối <b>${lastAge(a.age)} s</b>, tối đa <b>${Math.max(...a.mem.map(m => m.v))}</b> ảnh trong bộ nhớ, bỏ <b>${a.dropped}</b></span>
+    <span>Hàng đợi: tuổi ảnh cuối <b>${lastAge(b.age)} s</b>, <b>${b.mem[b.mem.length - 1].v}</b> ảnh trong bộ nhớ sau 10 s và vẫn tăng</span>`;
+}
+["#ccells", "#cfps", "#csend"].forEach(id => $(id).oninput = slowSim);
+slowSim();
+</script>
+</body>
+</html>

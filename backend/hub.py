@@ -7,6 +7,8 @@ class Frame:
     jpeg: bytes
     frame_id: int
     t_recv: float
+    camera_fps: int | None = None      # what the worker was asked for
+    source_fps: float | None = None    # what the camera really sends, once known (#07)
 
 
 class FrameHub:

@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from helpers import ffmpeg_children, snapshot
+from helpers import ffmpeg_children, next_frame, snapshot
 
 CAMERA = {"name": "Cổng", "url": "rtsp://mediamtx:8554/cam01", "fps": 15, "width": 640, "height": 360}
 
@@ -146,14 +146,9 @@ def test_rtsp_password_never_appears_in_responses_or_logs(api, caplog):
 
 def frame_rate(client, camera_id, frames=8):
     """Frames per second reaching a WebSocket cell, measured from the frames' t_recv."""
-    import json, struct
     with client.websocket_connect("/ws") as ws:
         ws.send_json({"type": "subscribe", "cell": 0, "camera": camera_id})
-        times = []
-        for _ in range(frames + 2):
-            msg = ws.receive_bytes()
-            (n,) = struct.unpack(">H", msg[:2])
-            times.append(json.loads(msg[2:2 + n])["t_recv"])
+        times = [next_frame(ws)[0]["t_recv"] for _ in range(frames + 2)]
     times = times[2:]  # skip frames that may predate the change
     return (len(times) - 1) / (times[-1] - times[0])
 
