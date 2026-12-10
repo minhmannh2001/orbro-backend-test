@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera – lưới live</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0f1115; color: #d7dbe2; font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
+  header h1 { font-size: 15px; margin: 0; }
+  #conn { padding: 2px 8px; border-radius: 10px; background: #3a3f4b; }
+  #conn.ok { background: #1f6f4a; } #conn.bad { background: #8a2f2f; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; padding: 0 12px 12px; }
+  .cell { position: relative; background: #000; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; }
+  .cell canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .bar { position: absolute; top: 0; left: 0; right: 0; display: flex; gap: 8px; align-items: center; padding: 4px 6px;
+         background: linear-gradient(rgba(0,0,0,.65), transparent); }
+  .bar select { background: #1c2028; color: inherit; border: 1px solid #3a3f4b; border-radius: 4px; font: inherit; }
+  .bar .fps { margin-left: auto; font-variant-numeric: tabular-nums; color: #9aa3b2; }
+  .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #5b6577; pointer-events: none; }
+</style>
+</head>
+<body>
+<header><h1>Lưới camera</h1><span id="conn">đang kết nối…</span></header>
+<div class="grid" id="grid"></div>
+<script>
+// One WebSocket for the whole page. Each cell subscribes to one camera; frames arrive as
+// binary messages: uint16 header length, JSON header {cell, camera, frame_id, t_recv, t_sent}, JPEG.
+const CELLS = 4;
+const saved = JSON.parse(localStorage.getItem("cells") || "null");
+let cameras = [], ws = null;
+const cells = [...Array(CELLS)].map((_, i) => {
+  const el = document.createElement("div");
+  el.className = "cell";
+  el.innerHTML = `<canvas></canvas><div class="empty">chưa chọn camera</div>
+    <div class="bar"><select></select><span class="fps"></span></div>`;
+  document.getElementById("grid").append(el);
+  const cell = { i, el, canvas: el.querySelector("canvas"), select: el.querySelector("select"),
+                 fps: el.querySelector(".fps"), empty: el.querySelector(".empty"),
+                 camera: saved ? saved[i] : null, busy: false, count: 0 };
+  cell.ctx = cell.canvas.getContext("2d");
+  cell.select.onchange = () => {
+    cell.camera = cell.select.value ? +cell.select.value : null;
+    localStorage.setItem("cells", JSON.stringify(cells.map(c => c.camera)));
+    clear(cell);
+    subscribe(cell);
+  };
+  return cell;
+});
+
+function send(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); }
+function subscribe(cell) {
+  send(cell.camera ? { type: "subscribe", cell: cell.i, camera: cell.camera } : { type: "unsubscribe", cell: cell.i });
+}
+function clear(cell) {
+  cell.ctx.clearRect(0, 0, cell.canvas.width, cell.canvas.height);
+  cell.empty.textContent = cell.camera ? "đang chờ ảnh…" : "chưa chọn camera";
+  cell.empty.style.display = "";
+}
+
+async function loadCameras() {
+  cameras = await (await fetch("/cameras")).json();
+  for (const cell of cells) {
+    if (!saved && cell.camera === null && cameras[cell.i]) cell.camera = cameras[cell.i].id;  // first visit: camera i in cell i
+    if (!cameras.some(c => c.id === cell.camera)) cell.camera = null;
+    cell.select.innerHTML = `<option value="">—</option>` +
+      cameras.map(c => `<option value="${c.id}">${c.id}. ${c.name.replace(/</g, "&lt;")}</option>`).join("");
+    cell.select.value = cell.camera ?? "";
+    clear(cell);
+  }
+}
+
+async function draw(data) {
+  const view = new DataView(data);
+  const n = view.getUint16(0);
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 2, n)));
+  const cell = cells[header.cell];
+  if (!cell || cell.camera !== header.camera || cell.busy) return;  // stale or still drawing: drop it
+  cell.busy = true;
+  try {
+    const bitmap = await createImageBitmap(new Blob([new Uint8Array(data, 2 + n)], { type: "image/jpeg" }));
+    if (cell.canvas.width !== bitmap.width || cell.canvas.height !== bitmap.height) {
+      cell.canvas.width = bitmap.width; cell.canvas.height = bitmap.height;
+    }
+    cell.ctx.drawImage(bitmap, 0, 0);
+    bitmap.close();  // free the decoded pixels now instead of waiting for GC
+    cell.empty.style.display = "none";
+    cell.count++;
+  } finally {
+    cell.busy = false;
+  }
+}
+
+function connect() {
+  const conn = document.getElementById("conn");
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = async () => {
+    conn.textContent = "đã kết nối"; conn.className = "ok";
+    await loadCameras().catch(() => {});
+    cells.forEach(subscribe);
+  };
+  ws.onmessage = e => { if (typeof e.data !== "string") draw(e.data); };
+  ws.onclose = () => {
+    conn.textContent = "mất kết nối, thử lại…"; conn.className = "bad";
+    setTimeout(connect, 1000);
+  };
+}
+
+setInterval(() => cells.forEach(c => { c.fps.textContent = c.camera ? `${c.count} fps` : ""; c.count = 0; }), 1000);
+connect();
+</script>
+</body>
+</html>

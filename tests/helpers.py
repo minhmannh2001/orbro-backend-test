@@ -1,3 +1,4 @@
+"""Helpers shared by the test suites."""
 import struct
 
 
@@ -12,3 +13,10 @@ def jpeg_size(data):
             return width, height
         i += 2 + length
     raise AssertionError("no SOF marker")
+
+
+def pattern_command(camera):
+    """Same output side as the real command, but the input is ffmpeg's synthetic 30 fps test pattern."""
+    return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30",
+            "-vf", f"fps={camera.fps},scale={camera.width}:{camera.height}", "-c:v", "mjpeg", "-q:v", "5",
+            "-f", "image2pipe", "-"]

@@ -7,27 +7,13 @@ import os
 import subprocess
 import time
 
-import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
-from jpeg_tools import jpeg_size
-
-
-def pattern_command(camera):
-    """Same output side as the real command, but the input is a synthetic 30 fps test pattern."""
-    return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30",
-            "-vf", f"fps={camera.fps},scale={camera.width}:{camera.height}", "-c:v", "mjpeg", "-q:v", "5",
-            "-f", "image2pipe", "-"]
+from helpers import jpeg_size, pattern_command
 
 
 CAMERA = {"name": "Cổng chính", "url": "rtsp://mediamtx:8554/cam01", "fps": 10, "width": 640, "height": 360}
-
-
-@pytest.fixture
-def client(tmp_path):
-    with TestClient(create_app(tmp_path / "cameras.db", command=pattern_command)) as c:
-        yield c
 
 
 def snapshot(client, camera_id, timeout=10):
@@ -82,3 +68,16 @@ def test_shutdown_leaves_no_ffmpeg_child_running(tmp_path):
             snapshot(c, c.post("/cameras", json=CAMERA).json()["id"])
         assert len(ffmpeg_children()) == 3
     assert ffmpeg_children() == []
+
+
+def test_camera_list_shows_registered_cameras_in_order(client):
+    first = client.post("/cameras", json=CAMERA).json()
+    second = client.post("/cameras", json={**CAMERA, "name": "Kho"}).json()
+    assert client.get("/cameras").json() == [first, second]
+
+
+def test_root_serves_the_grid_page(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/html")
+    assert "WebSocket" in r.text

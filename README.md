@@ -46,6 +46,9 @@ curl -o snap.jpg localhost:8000/cameras/1/snapshot.jpg   # ảnh mới nhất c�
 
 Địa chỉ RTSP là địa chỉ nhìn từ container backend (`mediamtx:8554`), không phải `localhost`.
 
+Xem video live: mở http://localhost:8000. Lưới 2x2, mỗi ô chọn một camera đã đăng ký (lần đầu ô i tự nhận camera thứ i).
+Mọi ô dùng chung một WebSocket; mất kết nối thì trang tự kết nối lại.
+
 Test:
 
 ```bash

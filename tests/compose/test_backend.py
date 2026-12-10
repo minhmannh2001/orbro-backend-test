@@ -5,7 +5,7 @@ import urllib.error
 import urllib.request
 
 from conftest import BACKEND, compose, wait_for
-from jpeg_tools import jpeg_size
+from helpers import jpeg_size
 
 CAMERA = {"name": "cam01", "url": "rtsp://mediamtx:8554/cam01", "fps": 15, "width": 640, "height": 360}
 
@@ -60,3 +60,27 @@ print(r.stderr.decode())
 def test_built_command_decodes_the_simulator_stream_without_warnings(simulator):
     r = compose("exec", "-T", "backend", "python", "-c", RUN_BUILT_COMMAND, timeout=60)
     assert r.stdout.strip() == "", r.stdout
+
+
+WS_CLIENT = """
+import asyncio, json, struct, sys
+import websockets
+
+async def main():
+    async with websockets.connect("ws://localhost:8000/ws") as ws:
+        await ws.send(json.dumps({"type": "subscribe", "cell": 0, "camera": int(sys.argv[1])}))
+        msg = await asyncio.wait_for(ws.recv(), 30)
+        (n,) = struct.unpack(">H", msg[:2])
+        print(json.dumps({**json.loads(msg[2:2 + n]), "jpeg_starts_with_soi": msg[2 + n:2 + n + 2] == b"\\xff\\xd8"}))
+
+asyncio.run(main())
+"""
+
+
+def test_websocket_delivers_frames_through_the_real_server(simulator):
+    assert wait_for(lambda: http("GET", "/docs")[0] == 200, timeout=60), "backend did not come up"
+    camera_id = json.loads(http("POST", "/cameras", CAMERA)[1])["id"]
+    r = compose("exec", "-T", "backend", "python", "-c", WS_CLIENT, str(camera_id), check=False, timeout=60)
+    assert r.returncode == 0, r.stderr[-500:]
+    header = json.loads(r.stdout)
+    assert header["cell"] == 0 and header["camera"] == camera_id and header["jpeg_starts_with_soi"]
