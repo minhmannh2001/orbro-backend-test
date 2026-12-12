@@ -1,5 +1,8 @@
-"""HTTP API. Keeps one Worker running per enabled camera and serves the cameras' latest frames."""
+"""HTTP API. Keeps one Worker running per enabled camera, supervises it, and serves the cameras' latest frames."""
+import asyncio
 import os
+import time
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -11,7 +14,8 @@ from backend import delivery
 from backend.command import build_command
 from backend.hub import Frame, FrameHub
 from backend.registry import Registry
-from backend.schemas import CameraIn, CameraPatch, public
+from backend.schemas import CameraIn, CameraPatch, mask_text, public
+from backend.supervisor import Supervisor, Timing
 from backend.worker import Worker
 
 
@@ -19,15 +23,30 @@ from backend.worker import Worker
 RESTART_FIELDS = {"url", "fps", "width", "height"}
 
 
-def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Worker) -> FastAPI:
+TICK = 0.5  # how often the supervisors check their timers
+
+
+def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Worker, timing=Timing()) -> FastAPI:
     registry, hub, workers = Registry(db_path), FrameHub(), {}
+    supervisors: dict[int, Supervisor] = {}
+    exited: set[int] = set()            # cameras whose current worker exited since the last tick
+    last_error: dict[int, str] = {}
+    lock = asyncio.Lock()               # supervisor events and their actions run one at a time
 
     async def start_worker(camera):
         def on_frame(jpeg, frame_id, t_recv):
+            if workers.get(camera.id) is not worker:   # a worker being stopped: its last frames are not news
+                return
             hub.put(camera.id, Frame(jpeg, frame_id, t_recv, camera_fps=camera.fps))
+            supervisors[camera.id].handle("frame", time.monotonic())   # never returns actions
 
-        workers[camera.id] = worker_class(command(camera), on_frame)
-        await workers[camera.id].start()
+        def on_exit(code, tail):
+            if workers.get(camera.id) is worker:   # a worker we stopped on purpose is not news
+                exited.add(camera.id)
+                last_error[camera.id] = mask_text("\n".join(tail[-3:]) or f"ffmpeg exited with code {code}")
+
+        worker = workers[camera.id] = worker_class(command(camera), on_frame, on_exit)
+        await worker.start()
 
     async def stop_worker(camera_id):
         worker = workers.pop(camera_id, None)
@@ -35,17 +54,51 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
             await worker.stop()
         hub.drop(camera_id)  # no stale image once the camera is gone
 
+    async def apply(camera, event):
+        """Feed one event to the camera's supervisor and carry out its actions."""
+        async with lock:
+            if camera.id not in supervisors:
+                return []
+            actions = supervisors[camera.id].handle(event, time.monotonic(), fps=camera.fps)
+            for action in actions:
+                if action == "kill":
+                    await stop_worker(camera.id)
+                elif action == "start":
+                    await start_worker(registry.get(camera.id) or camera)
+                elif action == "reconnect":
+                    registry.count_reconnect(camera.id)
+                # "incident": alerts come with #08
+            return actions
+
+    async def supervise():
+        while True:
+            for camera_id in list(supervisors):
+                camera = registry.get(camera_id)
+                if camera is None:
+                    continue
+                if camera_id in exited:
+                    exited.discard(camera_id)
+                    await apply(camera, "exit")
+                await apply(camera, "tick")
+            await asyncio.sleep(TICK)
+
+    async def add_camera(camera):
+        supervisors[camera.id] = Supervisor(camera.fps, timing, now=time.monotonic())
+        if camera.enabled:
+            await start_worker(camera)
+        else:
+            supervisors[camera.id].handle("disable", time.monotonic())
+
     async def reconcile(old, new) -> bool:
         """Make the worker match the camera's new desired state. Returns True if it was restarted."""
         if old.enabled and new.enabled and any(getattr(old, f) != getattr(new, f) for f in RESTART_FIELDS):
-            await workers.pop(new.id).stop()
-            await start_worker(new)
-            return True
-        if old.enabled and not new.enabled:
-            await stop_worker(new.id)
-        elif new.enabled and not old.enabled:
-            await start_worker(new)
-        return False
+            event = "config"
+        elif old.enabled != new.enabled:
+            event = "enable" if new.enabled else "disable"
+        else:
+            return False
+        await apply(new, event)
+        return event == "config"
 
     def get_or_404(camera_id):
         camera = registry.get(camera_id)
@@ -56,11 +109,12 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
     @asynccontextmanager
     async def lifespan(app):
         for camera in registry.list():
-            if camera.enabled:
-                await start_worker(camera)
+            await add_camera(camera)
+        ticker = asyncio.create_task(supervise())
         yield
-        for worker in workers.values():
-            await worker.stop()
+        ticker.cancel()
+        for camera_id in list(workers):
+            await stop_worker(camera_id)
         registry.close()
 
     app = FastAPI(title="Camera streaming", lifespan=lifespan)
@@ -74,8 +128,7 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
     @app.post("/cameras", status_code=201)
     async def create_camera(body: CameraIn):
         camera = registry.create(**body.model_dump())
-        if camera.enabled:
-            await start_worker(camera)
+        await add_camera(camera)
         return public(camera)
 
     @app.patch("/cameras/{camera_id}")
@@ -91,8 +144,22 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
     @app.delete("/cameras/{camera_id}", status_code=204)
     async def delete_camera(camera_id: int):
         get_or_404(camera_id)
-        await stop_worker(camera_id)
+        async with lock:
+            supervisors.pop(camera_id, None)
+            await stop_worker(camera_id)
         registry.delete(camera_id)
+
+    @app.get("/cameras/{camera_id}/status")
+    async def camera_status(camera_id: int):
+        get_or_404(camera_id)
+        return status(camera_id)
+
+    def status(camera_id):
+        sup, now = supervisors[camera_id], time.monotonic()
+        since = datetime.fromtimestamp(time.time() - (now - sup.since), timezone.utc)
+        return {"state": sup.state, "since": since.isoformat(timespec="seconds").replace("+00:00", "Z"),
+                "uptime": round(sup.uptime(now), 1), "reconnect_count": registry.reconnect_count(camera_id),
+                "last_error": last_error.get(camera_id)}
 
     @app.get("/cameras")
     async def list_cameras():
@@ -111,7 +178,8 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
-        await delivery.serve(websocket, hub, delivery_fps)
+        await delivery.serve(websocket, hub, delivery_fps,
+                             lambda camera_id: status(camera_id) if camera_id in supervisors else None)
 
     return app
 

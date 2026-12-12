@@ -8,6 +8,7 @@ Server -> browser:
   binary: uint16 big-endian header length, JSON header {cell, camera, frame_id, t_recv, t_sent}, then the JPEG
   JSON {"type": "cell", "cell", "requested", "effective"}    whenever a cell's requested or effective FPS changes
   JSON {"type": "stats", "cells": {cell: {"sent", "dropped"}}} every second
+  JSON {"type": "status", "cameras": {camera: {"state", "since", "uptime", ...}}} every second, watched cameras only
 """
 import asyncio
 import json
@@ -32,7 +33,7 @@ def _fps(value) -> float:
     return min(max(float(value), 0.1), 60.0)
 
 
-async def serve(ws: WebSocket, hub: FrameHub, default_fps: float):
+async def serve(ws: WebSocket, hub: FrameHub, default_fps: float, status=lambda camera_id: None):
     """Each cell has its own pacer and at most one message waiting to be sent. If the browser is slower than
     the cells' FPS, a newer frame replaces the waiting one and the cell's "dropped" count goes up, so memory
     never grows with a slow client."""
@@ -64,6 +65,9 @@ async def serve(ws: WebSocket, hub: FrameHub, default_fps: float):
             if now >= next_stats:
                 next_stats = now + 1
                 notes["stats"] = json.dumps({"type": "stats", "cells": stats})
+                watched = {camera for camera, _ in cells.values()}
+                notes["status"] = json.dumps({"type": "status", "cameras": {
+                    camera: s for camera in watched if (s := status(camera)) is not None}})
                 wake.set()
             await asyncio.sleep(TICK)
 

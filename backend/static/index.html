@@ -21,6 +21,11 @@
   .bar .info { margin-left: auto; font-variant-numeric: tabular-nums; color: #9aa3b2; white-space: nowrap; }
   .bar .info .capped { color: #e0a040; }
   .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #5b6577; pointer-events: none; }
+  .state { position: absolute; left: 5px; bottom: 5px; padding: 1px 7px; border-radius: 9px; font-size: 11px;
+           color: #fff; background: #3a3f4b; font-variant-numeric: tabular-nums; }
+  .state:empty { display: none; }
+  .state.connected { background: #1f6f4a; } .state.connecting { background: #2f5fa8; }
+  .state.lost { background: #a83232; } .state.reconnecting { background: #b8741a; } .state.disabled { background: #555b66; }
   .grid.dense .bar { font-size: 10px; } .grid.dense .bar .info .long { display: none; }
 </style>
 </head>
@@ -52,11 +57,11 @@ const cells = [...Array(MAX_CELLS)].map((_, i) => {
   el.innerHTML = `<canvas></canvas><div class="empty">chưa chọn camera</div>
     <div class="bar"><select class="cam"></select>
       <select class="fps">${FPS_CHOICES.map(f => `<option value="${f}">${f} fps</option>`).join("")}</select>
-      <span class="info"></span></div>`;
+      <span class="info"></span></div><div class="state"></div>`;
   grid.append(el);
   const s = saved.cells[i] || {};
   const cell = { i, el, canvas: el.querySelector("canvas"), camSelect: el.querySelector(".cam"),
-                 fpsSelect: el.querySelector(".fps"), info: el.querySelector(".info"), empty: el.querySelector(".empty"),
+                 fpsSelect: el.querySelector(".fps"), info: el.querySelector(".info"), badge: el.querySelector(".state"), empty: el.querySelector(".empty"),
                  camera: s.camera ?? null, fps: s.fps ?? DEFAULT_FPS, busy: false, count: 0,
                  requested: null, effective: null, dropped: 0 };
   cell.ctx = cell.canvas.getContext("2d");
@@ -132,7 +137,24 @@ async function draw(data) {
   }
 }
 
+// Camera status (issue 07), pushed every second for the cameras this tab watches.
+const STATES = { connecting: "Đang kết nối", connected: "Đã kết nối", lost: "Mất kết nối",
+                 reconnecting: "Đang kết nối lại", disabled: "Tắt" };
+let statuses = {};
+function duration(s) {
+  s = Math.floor(s);
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`
+       : `${Math.floor(s / 3600)}h${String(Math.floor(s / 60) % 60).padStart(2, "0")}m`;
+}
+function showStatus(cell) {
+  const st = cell.camera && visible(cell) ? statuses[cell.camera] : null;
+  cell.badge.className = "state" + (st ? " " + st.state : "");
+  cell.badge.textContent = !st ? "" : STATES[st.state] + (st.state === "connected" ? " · " + duration(st.uptime) : "");
+  cell.badge.title = st && st.last_error ? `Lỗi gần nhất: ${st.last_error}` : "";
+}
+
 function onJson(msg) {
+  if (msg.type === "status") { statuses = msg.cameras; cells.forEach(showStatus); }
   if (msg.type === "cell" && cells[msg.cell]) Object.assign(cells[msg.cell], { requested: msg.requested, effective: msg.effective });
   if (msg.type === "stats") for (const [i, s] of Object.entries(msg.cells)) if (cells[i]) cells[i].dropped = s.dropped;
 }

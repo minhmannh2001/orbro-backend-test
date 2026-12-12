@@ -126,3 +126,14 @@ def test_set_fps_applies_without_restarting_ffmpeg_or_pausing_the_picture(client
     assert max(b - a for a, b in zip(times, times[1:])) < 0.5, "no pause when the FPS changes"
     assert {"type": "cell", "cell": 0, "requested": 5, "effective": 5} in texts
     assert {"type": "cell", "cell": 0, "requested": 30, "effective": 15} in texts2
+
+
+def test_watched_cameras_status_is_pushed_every_second(client):
+    cam = camera(client)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "subscribe", "cell": 0, "camera": cam})
+        next_frame(ws)
+        _, texts = collect(ws, 2.2)
+    statuses = [t["cameras"][str(cam)] for t in texts if t["type"] == "status"]
+    assert len(statuses) >= 2
+    assert statuses[-1]["state"] == "connected" and statuses[-1]["uptime"] > statuses[0]["uptime"]

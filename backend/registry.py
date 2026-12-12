@@ -61,5 +61,13 @@ class Registry:
         rows = self._db.execute(f"SELECT {COLUMNS} FROM cameras ORDER BY id")
         return [_camera(row) for row in rows]
 
+    def count_reconnect(self, camera_id):
+        self._db.execute("UPDATE cameras SET reconnect_count = reconnect_count + 1 WHERE id = ?", (camera_id,))
+        self._db.commit()
+
+    def reconnect_count(self, camera_id) -> int:
+        row = self._db.execute("SELECT reconnect_count FROM cameras WHERE id = ?", (camera_id,)).fetchone()
+        return row[0] if row else 0
+
     def close(self):
         self._db.close()

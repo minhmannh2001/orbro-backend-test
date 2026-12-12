@@ -10,7 +10,7 @@ Nguồn: [PRD 0001](../prd/0001-camera-streaming-system.md). Đánh dấu `[x]` 
 | [x] | 04 | [CRUD API](04-camera-crud-api.md) | AFK | 02 | `/docs` thử đủ CRUD |
 | [ ] | 05 | [Màn quản trị](05-admin-ui.md) | AFK | 03, 04 | Tạo/sửa/xoá camera trên UI |
 | [x] | 06 | [FPS ô + bố cục](06-cell-fps-and-layout.md) | AFK | 03 | Đổi FPS ô áp dụng nóng; 8x4 |
-| [ ] | 07 | [Giám sát camera](07-camera-supervision.md) | AFK | 03, 04 | Dừng publisher → tự kết nối lại |
+| [x] | 07 | [Giám sát camera](07-camera-supervision.md) | AFK | 03, 04 | Dừng publisher → tự kết nối lại |
 | [ ] | 08 | [Sự kiện + cảnh báo](08-events-and-alerts.md) | AFK | 07 | Cảnh báo realtime, `/events` |
 | [ ] | 09 | [Platform Probe](09-platform-probe.md) | AFK | 02, 03 | Panel "Môi trường", `/system` |
 | [ ] | 10 | [Metrics](10-metrics.md) | AFK | 06, 09 | FPS, Trễ hệ thống, CPU/RAM/GPU |

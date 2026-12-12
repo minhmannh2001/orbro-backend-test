@@ -1,5 +1,6 @@
 """What the camera API accepts and returns: validation rules and password masking."""
 import dataclasses
+import re
 from typing import Annotated
 from urllib.parse import urlsplit, urlunsplit
 
@@ -13,6 +14,11 @@ def mask_url(url: str) -> str:
         return url
     host = parts.netloc.rpartition("@")[2]
     return urlunsplit(parts._replace(netloc=f"{parts.username}:***@{host}"))
+
+
+def mask_text(text: str) -> str:
+    """Masks every user:password@ in free text, e.g. an ffmpeg error line that quotes the camera URL."""
+    return re.sub(r"(://[^:/@\s]*:)[^@\s]*@", r"\1***@", text)
 
 
 def public(camera) -> dict:

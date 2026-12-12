@@ -340,7 +340,7 @@
   <h2>8. Hai quyết định và việc để sau</h2>
   <div class="box warn">
     <ul style="margin:0;padding-left:18px">
-      <li><b>FPS nguồn chưa đo được.</b> Filter <code>fps</code> của ffmpeg luôn xuất đúng FPS camera (nhân đôi ảnh nếu nguồn chậm hơn), nên đếm ảnh không cho biết FPS nguồn. <code>Frame.source_fps</code> đã có chỗ, hiện là <code>None</code> và bị bỏ qua trong công thức. #07 sẽ đọc dòng <code>Stream #0:0: Video: … 29.97 fps</code> trong log khởi động của ffmpeg. Video của đề đều ≥ 29.97 fps nên với FPS camera ≤ 30 kết quả không đổi.</li>
+      <li><b>FPS nguồn chưa đo được.</b> Filter <code>fps</code> của ffmpeg luôn xuất đúng FPS camera (nhân đôi ảnh nếu nguồn chậm hơn), nên đếm ảnh không cho biết FPS nguồn. <code>Frame.source_fps</code> đã có chỗ, hiện là <code>None</code> và bị bỏ qua trong công thức. #10 sẽ đọc dòng <code>Stream #0:0: Video: … 29.97 fps</code> trong log khởi động của ffmpeg. Video của đề đều ≥ 29.97 fps nên với FPS camera ≤ 30 kết quả không đổi.</li>
       <li><b>“Dùng chung byte JPEG”</b> hiểu là không giải mã thêm: mỗi camera 1 ffmpeg dù bao nhiêu ô xem. Mỗi ô vẫn có message riêng (header riêng + cùng đối tượng JPEG), tức chép ~30 KB mỗi lần gửi. Bỏ hẳn việc chép cần đổi định dạng message; để #12 nếu đo thấy đáng.</li>
       <li><b>Vòng nhịp quét 100 lần/s</b> mọi ô của mọi tab. Rẻ với vài tab × 32 ô; nếu nhiều hơn thì đổi sang hẹn giờ theo thời điểm tới nhịp kế tiếp (đã ghi chú trong code).</li>
     </ul>
@@ -420,7 +420,7 @@ class Frame:
     frame_id: int
     t_recv: float
     camera_fps: int | None = None      # Worker được yêu cầu bao nhiêu
-    source_fps: float | None = None    # camera thật sự gửi bao nhiêu (#07)</pre>
+    source_fps: float | None = None    # camera thật sự gửi bao nhiêu (#10)</pre>
     <p><code>on_frame</code> trong <code>app.py</code> gắn <code>camera_fps=camera.fps</code> vào mỗi ảnh, nên Delivery biết FPS camera mà không phải hỏi SQLite 100 lần/giây. Sau PATCH đổi FPS camera, worker mới gắn giá trị mới.</p>` },
   worker: { k: "Issue 02", t: "Worker + ffmpeg", html: `<p>Không đổi. Đổi FPS ô không chạm tới worker; chỉ đổi FPS camera (PATCH, issue 04) mới restart ffmpeg.</p>
     <p>Đây là ranh giới quan trọng: <b>FPS camera</b> quyết định ffmpeg làm bao nhiêu việc; <b>FPS ô</b> chỉ quyết định gửi bao nhiêu ảnh đã có sẵn.</p>` },
@@ -573,7 +573,7 @@ function pacerSim() {
     `<div class="row"><div></div><div class="axis">${[0, 0.5, 1, 1.5, 2].map(t => `<span style="left:${pct(t)}">${t} s</span>`).join("")}</div></div>`;
   $("#psum").innerHTML = `<span>Yêu cầu: <b>${req}</b></span><span>Thực tế = min(${req}, ${cam}${src ? ", " + src : ""}) = <b>${+eff.toFixed(2)}</b></span><span>Đã gửi: <b>${sent.length / T}</b> ảnh/s</span>`;
   $("#pnote").textContent = src && src < cam
-    ? "Nguồn chậm hơn FPS camera: ffmpeg nhân đôi ảnh cho đủ FPS camera, nên Hub vẫn có ảnh mới đều. Chỉ khi biết FPS nguồn (#07) thì pacer mới tránh gửi ảnh trùng nội dung."
+    ? "Nguồn chậm hơn FPS camera: ffmpeg nhân đôi ảnh cho đủ FPS camera, nên Hub vẫn có ảnh mới đều. Chỉ khi biết FPS nguồn (#10) thì pacer mới tránh gửi ảnh trùng nội dung."
     : req > cam ? "Ô yêu cầu nhiều hơn camera có: ô nhận mọi ảnh mới, không ảnh nào bị gửi hai lần. Giao diện hiện màu cam."
     : "Ô yêu cầu ít hơn camera: pacer chọn ảnh theo nhịp đều, bỏ qua các ảnh ở giữa.";
 }

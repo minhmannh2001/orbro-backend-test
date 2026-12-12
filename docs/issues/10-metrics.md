@@ -21,6 +21,7 @@
 - [ ] Panel hệ thống hiện CPU%, RAM, và "GPU: N/A (lý do)". Lý do khớp với `/system`.
 - [ ] Với 4 camera đang chạy, snapshot metrics có đủ 4 process ffmpeg kèm CPU% và RSS.
 - [ ] Bật ghi CSV thì file có đủ các cột: thời điểm, camera, FPS nhận, FPS gửi, số ảnh bị bỏ, Trễ hệ thống p50/p95, CPU, RSS.
+- [ ] FPS nguồn và độ phân giải gốc của mỗi camera được đo (dời từ #06/#07), hiện trong `GET /cameras/{id}/status`, và đưa vào `Frame.source_fps` để FPS ô thực tế = min(FPS ô, FPS camera, FPS nguồn). Gợi ý: dòng `Stream #0:0: Video: … fps` trong log khởi động ffmpeg (cần `-loglevel info`) hoặc `ffprobe`.
 - [ ] Unit test cho phần tổng hợp p50/p95 và tính FPS trên cửa sổ trượt (dùng đồng hồ giả).
 
 ## Blocked by

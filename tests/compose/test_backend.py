@@ -4,7 +4,7 @@ import time
 import urllib.error
 import urllib.request
 
-from conftest import BACKEND, compose, wait_for
+from conftest import BACKEND, compose, in_publisher, wait_for
 from helpers import jpeg_size
 
 CAMERA = {"name": "cam01", "url": "rtsp://mediamtx:8554/cam01", "fps": 15, "width": 640, "height": 360}
@@ -86,3 +86,38 @@ def test_websocket_delivers_frames_through_the_real_server(simulator):
     assert r.returncode == 0, r.stderr[-500:]
     header = json.loads(r.stdout)
     assert header["cell"] == 0 and header["camera"] == camera_id and header["jpeg_starts_with_soi"]
+
+
+def status(camera_id):
+    code, body = http("GET", f"/cameras/{camera_id}/status")
+    return json.loads(body) if code == 200 else {}
+
+
+def test_stopped_source_is_lost_then_retried_with_backoff_and_recovers(simulator):
+    """Issue 07: camctl stops cam02's publisher; the backend notices, retries with growing backoff,
+    and is connected again within (current backoff + T_startup) of the source coming back."""
+    assert wait_for(lambda: http("GET", "/docs")[0] == 200, timeout=60), "backend did not come up"
+    camera_id = json.loads(http("POST", "/cameras", {**CAMERA, "url": "rtsp://mediamtx:8554/cam02"})[1])["id"]
+    assert wait_for(lambda: status(camera_id).get("state") == "connected", timeout=30)
+    try:
+        assert in_publisher("camctl", "stop", "cam02").returncode == 0
+        seen, retries_at = [], []
+
+        def watch(until_count):
+            s = status(camera_id)
+            if s and (not seen or seen[-1] != s["state"]):
+                seen.append(s["state"])
+                if s["state"] == "reconnecting":
+                    retries_at.append(time.monotonic())
+            return s.get("reconnect_count", 0) >= until_count
+
+        assert wait_for(lambda: watch(3), timeout=40, interval=0.1), seen
+        assert seen[:3] == ["connected", "lost", "reconnecting"], seen
+        gaps = [b - a for a, b in zip(retries_at, retries_at[1:])]
+        assert gaps == sorted(gaps), f"backoff grows: {gaps}"
+    finally:
+        in_publisher("camctl", "start", "cam02")
+    back = time.monotonic()
+    assert wait_for(lambda: status(camera_id).get("state") == "connected", timeout=8 * 1.2 + 10 + 3, interval=0.2)
+    print(f"connected again {time.monotonic() - back:.1f} s after the source came back; states {seen}")
+    http("DELETE", f"/cameras/{camera_id}")

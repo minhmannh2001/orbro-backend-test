@@ -12,7 +12,7 @@ CAMERA = {"name": "Cổng", "url": "rtsp://mediamtx:8554/cam01", "fps": 15, "wid
 class FakeWorker:
     log = None  # set per test: list of (event, args)
 
-    def __init__(self, args, on_frame):
+    def __init__(self, args, on_frame, on_exit=None):
         self.args = args
 
     async def start(self):
