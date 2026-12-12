@@ -18,7 +18,7 @@ class State(StrEnum):
 
 @dataclass(frozen=True)
 class Timing:
-    t_startup: float = 10
+    t_startup: float = 15   # > longest GOP in the test videos (fall2.mp4: 10.4 s) + RTSP connect (~2 s)
     t_run_min: float = 3
     t_run_frames: float = 5
     backoff_min: float = 1

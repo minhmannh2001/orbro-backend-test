@@ -4,11 +4,13 @@ Browser -> server (JSON):
   {"type": "subscribe", "cell": 0, "camera": 1, "fps": 10}   fps optional
   {"type": "set_fps", "cell": 0, "fps": 25}                  hot: the worker is not touched
   {"type": "unsubscribe", "cell": 0}
+  {"type": "latency", "camera": 1, "ms": [42, 40]}           System latency (t_display - t_recv) of drawn frames
 Server -> browser:
   binary: uint16 big-endian header length, JSON header {cell, camera, frame_id, t_recv, t_sent}, then the JPEG
   JSON {"type": "cell", "cell", "requested", "effective"}    whenever a cell's requested or effective FPS changes
   JSON {"type": "stats", "cells": {cell: {"sent", "dropped"}}} every second
   JSON {"type": "status", "cameras": {camera: {"state", "since", "uptime", ...}}} every second, watched cameras only
+  JSON {"type": "metrics", "system", "processes", "cameras"} every second (same as GET /system's "metrics")
 """
 import asyncio
 import json
@@ -33,7 +35,8 @@ def _fps(value) -> float:
     return min(max(float(value), 0.1), 60.0)
 
 
-async def serve(ws: WebSocket, hub: FrameHub, default_fps: float, status=lambda camera_id: None):
+async def serve(ws: WebSocket, hub: FrameHub, default_fps: float, status=lambda camera_id: None,
+                metrics=lambda: None, on_latency=lambda camera_id, ms: None):
     """Each cell has its own pacer and at most one message waiting to be sent. If the browser is slower than
     the cells' FPS, a newer frame replaces the waiting one and the cell's "dropped" count goes up, so memory
     never grows with a slow client."""
@@ -68,6 +71,8 @@ async def serve(ws: WebSocket, hub: FrameHub, default_fps: float, status=lambda 
                 watched = {camera for camera, _ in cells.values()}
                 notes["status"] = json.dumps({"type": "status", "cameras": {
                     camera: s for camera in watched if (s := status(camera)) is not None}})
+                if snapshot := metrics():
+                    notes["metrics"] = json.dumps({"type": "metrics", **snapshot})
                 wake.set()
             await asyncio.sleep(TICK)
 
@@ -93,6 +98,11 @@ async def serve(ws: WebSocket, hub: FrameHub, default_fps: float, status=lambda 
         while True:
             msg = await ws.receive_json()
             try:
+                if msg.get("type") == "latency":
+                    samples = msg["ms"] if isinstance(msg["ms"], list) else [msg["ms"]]
+                    for ms in samples[:200]:   # one second of a cell at most; more is a broken client
+                        on_latency(int(msg["camera"]), float(ms))
+                    continue
                 cell, kind = int(msg["cell"]), msg.get("type")
                 if kind == "subscribe":
                     forget(cell)

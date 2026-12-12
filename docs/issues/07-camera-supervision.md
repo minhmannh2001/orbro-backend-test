@@ -46,3 +46,4 @@ Camera Supervisor theo bảng chuyển trạng thái trong PRD (module 7):
 - **Chrome:** dừng cam01 25 s thì badge của ô hiện Đã kết nối → Mất kết nối → Đang kết nối lại (lặp lại, khoảng cách tăng dần) và tooltip hiện "404 Not Found". Bật lại thì về Đã kết nối sau ~14 s (backoff lúc đó 16 s ±20% + T_startup = tối đa 29 s). Restart container backend: Số lần kết nối lại vẫn là 5.
 - **Giới hạn:** badge cập nhật mỗi giây nên có thể không hiện các lần Đang kết nối lại rất ngắn (RTSP trả 404 ngay). `GET /status` và `reconnect_count` vẫn đếm đủ.
 - **Dời sang #10:** FPS nguồn và độ phân giải gốc.
+- **Sửa sau (2026-12-12, đợt A):** T_startup mặc định 10 s → 15 s. `fall2.mp4` (cam03) có keyframe ở 0 s và 10.42 s, nên lúc bắt đầu đọc giữa chừng có thể chờ ảnh đầu tiên tới ~10.4 s (đã đo: 2.7 / 4.7 / 10.4 s) và bị tính nhầm là Sự cố.

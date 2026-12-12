@@ -26,3 +26,15 @@ def build_command(camera, profile: Profile = CPU) -> list[str]:
             "-an", "-vf", ",".join(filters),
             "-c:v", "mjpeg", "-q:v", "5", "-color_range", "pc", "-strict", "-1",
             "-f", "image2pipe", "-"]
+
+
+PROFILES = {CPU.name: CPU}  # a hardware profile joins here, with a check against the Probe's Capabilities
+
+
+def select_profile(requested: str) -> tuple[Profile, str | None]:
+    """DECODE setting -> the profile to use, and why it is not the one asked for (None if it is)."""
+    if requested in PROFILES:
+        return PROFILES[requested], None
+    if requested == "auto":
+        return CPU, "DECODE=auto is reserved for choosing the best profile by trial; for now it uses cpu"
+    return CPU, f"decode profile '{requested}' is not available here; using cpu"

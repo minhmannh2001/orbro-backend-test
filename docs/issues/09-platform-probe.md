@@ -25,13 +25,21 @@ Mục tiêu: thêm hardware decode sau này chỉ cần thêm một Decode Profi
 
 ## Acceptance criteria
 
-- [ ] `GET /system` trong Docker trên máy dev trả về: in_container = true, kiến trúc arm64, danh sách hwaccel của ffmpeg trong image, decode profile = `cpu`, GPU = none kèm lý do.
-- [ ] `DECODE=videotoolbox` (không khả dụng trong container) thì hệ thống vẫn chạy bằng `cpu`, log có cảnh báo, và `/system` ghi rõ lý do lùi về cpu.
-- [ ] Unit test cho Probe với output mẫu của `ffmpeg -hwaccels`, `-encoders`, `-filters` (fixture text), và trường hợp thiếu `nvidia-smi` hoặc thiếu ffmpeg.
-- [ ] Unit test cho chính sách chọn profile: tên lạ, profile không khả dụng, `auto`.
-- [ ] Panel "Môi trường" trên UI hiển thị các thông tin trên.
+- [x] `GET /system` trong Docker trên máy dev trả về: in_container = true, kiến trúc arm64, danh sách hwaccel của ffmpeg trong image, decode profile = `cpu`, GPU = none kèm lý do.
+- [x] `DECODE=videotoolbox` (không khả dụng trong container) thì hệ thống vẫn chạy bằng `cpu`, log có cảnh báo, và `/system` ghi rõ lý do lùi về cpu.
+- [x] Unit test cho Probe với output mẫu của `ffmpeg -hwaccels`, `-encoders`, `-filters` (fixture text), và trường hợp thiếu `nvidia-smi` hoặc thiếu ffmpeg.
+- [x] Unit test cho chính sách chọn profile: tên lạ, profile không khả dụng, `auto`.
+- [x] Panel "Môi trường" trên UI hiển thị các thông tin trên.
 
 ## Blocked by
 
 - [02](02-tracer-bullet-backend.md)
 - [03](03-live-grid-2x2.md)
+
+## Kết quả (2026-12-12, đợt A)
+
+- Test: `tests/backend/test_probe.py` (output mẫu của ffmpeg; thiếu ffmpeg hoặc nvidia-smi vẫn trả về Capabilities hợp lệ; phát hiện container và GPU), `tests/backend/test_command.py` (chọn profile: `cpu`, `videotoolbox` lùi về cpu kèm lý do, `auto`), `tests/backend/test_system.py`, `tests/compose/test_backend.py::test_system_describes_the_container_and_why_gpu_is_not_measured`.
+- Trong Docker trên máy dev: Linux aarch64 trong container, 10 core, 10.7 GB; ffmpeg 5.1.9 có MJPEG, `scale`, `fps`, **`drawtext`** (gỡ rủi ro của #14); hwaccel vdpau/cuda/vaapi/drm/opencl/vulkan nhưng không có `/dev/dri` hay `nvidia-smi`, nên GPU = none kèm lý do.
+- `DECODE=videotoolbox`: log `WARNING: decode profile 'videotoolbox' is not available here; using cpu`, và `/system` có `decode.reason`.
+- Profile mới chỉ cần thêm vào `PROFILES` trong `backend/command.py`. Giai đoạn này chưa kiểm tra profile có khả dụng theo Capabilities hay không, vì chỉ có `cpu`.
+- Panel "Môi trường" trên UI hiện các thông tin trên (đã kiểm tra trên Chrome).

@@ -32,3 +32,20 @@ def test_profile_adds_its_input_options_and_filters_before_fps_and_scale():
     args = build_command(CAM, gpu)
     assert args.index("-hwaccel") < args.index("-i")
     assert value_after(args, "-vf").startswith("hwdownload,format=nv12,fps=15,scale=640:360")
+
+
+def test_cpu_profile_is_chosen_by_default():
+    from backend.command import CPU, select_profile
+    assert select_profile("cpu") == (CPU, None)
+
+
+def test_unknown_or_unavailable_profile_falls_back_to_cpu_with_a_reason():
+    from backend.command import CPU, select_profile
+    profile, reason = select_profile("videotoolbox")
+    assert profile == CPU and "videotoolbox" in reason and "cpu" in reason
+
+
+def test_auto_is_reserved_and_behaves_as_cpu_for_now():
+    from backend.command import CPU, select_profile
+    profile, reason = select_profile("auto")
+    assert profile == CPU and "auto" in reason

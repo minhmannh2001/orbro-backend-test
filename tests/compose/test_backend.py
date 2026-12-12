@@ -121,3 +121,18 @@ def test_stopped_source_is_lost_then_retried_with_backoff_and_recovers(simulator
     assert wait_for(lambda: status(camera_id).get("state") == "connected", timeout=8 * 1.2 + 10 + 3, interval=0.2)
     print(f"connected again {time.monotonic() - back:.1f} s after the source came back; states {seen}")
     http("DELETE", f"/cameras/{camera_id}")
+
+
+def test_system_describes_the_container_and_why_gpu_is_not_measured(simulator):
+    """Issue 09: in Docker on the dev machine there is no GPU to measure, and the UI must say why."""
+    assert wait_for(lambda: http("GET", "/docs")[0] == 200, timeout=60), "backend did not come up"
+    assert wait_for(lambda: json.loads(http("GET", "/system")[1]).get("metrics"), timeout=5)
+    system = json.loads(http("GET", "/system")[1])
+    caps = system["capabilities"]
+    assert caps["in_container"] is True and caps["os"] == "Linux"
+    assert caps["arch"] in ("aarch64", "x86_64")
+    assert caps["ffmpeg"]["mjpeg_encoder"] and caps["ffmpeg"]["hwaccels"]
+    assert caps["gpu"]["meter"] == "none" and caps["gpu"]["reason"]
+    assert system["decode"]["active"] == "cpu"
+    assert system["metrics"]["system"]["gpu"]["percent"] is None
+    print(f"arch={caps['arch']} cpus={caps['cpu_count']} hwaccels={caps['ffmpeg']['hwaccels']} gpu: {caps['gpu']['reason']}")

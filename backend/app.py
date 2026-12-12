@@ -1,5 +1,6 @@
 """HTTP API. Keeps one Worker running per enabled camera, supervises it, and serves the cameras' latest frames."""
 import asyncio
+import logging
 import os
 import time
 from datetime import datetime, timezone
@@ -11,8 +12,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 
 from backend import delivery
-from backend.command import build_command
+from backend.command import build_command, select_profile
 from backend.hub import Frame, FrameHub
+from backend.metrics import LatencyStats, RateMeter, SystemSampler
+from backend.probe import probe
 from backend.registry import Registry
 from backend.schemas import CameraIn, CameraPatch, mask_text, public
 from backend.supervisor import Supervisor, Timing
@@ -26,8 +29,17 @@ RESTART_FIELDS = {"url", "fps", "width", "height"}
 TICK = 0.5  # how often the supervisors check their timers
 
 
-def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Worker, timing=Timing()) -> FastAPI:
+def create_app(db_path, command=None, delivery_fps=10, worker_class=Worker, timing=Timing(),
+               decode="cpu") -> FastAPI:
+    capabilities = probe()
+    profile, fallback_reason = select_profile(decode)
+    if fallback_reason:
+        logging.getLogger("uvicorn.error").warning(fallback_reason)
+    command = command or (lambda camera: build_command(camera, profile))
     registry, hub, workers = Registry(db_path), FrameHub(), {}
+    receive_fps: dict[int, RateMeter] = {}
+    latency: dict[int, LatencyStats] = {}
+    sampler, metrics = SystemSampler(), {}
     supervisors: dict[int, Supervisor] = {}
     exited: set[int] = set()            # cameras whose current worker exited since the last tick
     last_error: dict[int, str] = {}
@@ -38,6 +50,7 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
             if workers.get(camera.id) is not worker:   # a worker being stopped: its last frames are not news
                 return
             hub.put(camera.id, Frame(jpeg, frame_id, t_recv, camera_fps=camera.fps))
+            receive_fps[camera.id].tick(time.monotonic())
             supervisors[camera.id].handle("frame", time.monotonic())   # never returns actions
 
         def on_exit(code, tail):
@@ -82,8 +95,23 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
                 await apply(camera, "tick")
             await asyncio.sleep(TICK)
 
+    async def sample_metrics():
+        while True:
+            now = time.monotonic()
+            snap = sampler.sample({cid: w.pid for cid, w in workers.items() if getattr(w, "pid", None)})
+            metrics.update(
+                system={"cpu_percent": snap["cpu_percent"], "memory_used": snap["memory_used"],
+                        "memory_total": snap["memory_total"],
+                        "gpu": {"percent": None, "reason": capabilities["gpu"]["reason"]}},
+                processes=snap["processes"],
+                cameras={cid: {"fps_in": round(receive_fps[cid].rate(now), 1), "latency": latency[cid].summary()}
+                         for cid in list(supervisors)})
+            await asyncio.sleep(1)
+
     async def add_camera(camera):
         supervisors[camera.id] = Supervisor(camera.fps, timing, now=time.monotonic())
+        receive_fps[camera.id] = RateMeter(start=time.monotonic())
+        latency[camera.id] = LatencyStats()
         if camera.enabled:
             await start_worker(camera)
         else:
@@ -110,9 +138,10 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
     async def lifespan(app):
         for camera in registry.list():
             await add_camera(camera)
-        ticker = asyncio.create_task(supervise())
+        tasks = [asyncio.create_task(supervise()), asyncio.create_task(sample_metrics())]
         yield
-        ticker.cancel()
+        for task in tasks:
+            task.cancel()
         for camera_id in list(workers):
             await stop_worker(camera_id)
         registry.close()
@@ -146,6 +175,7 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
         get_or_404(camera_id)
         async with lock:
             supervisors.pop(camera_id, None)
+            receive_fps.pop(camera_id, None), latency.pop(camera_id, None)
             await stop_worker(camera_id)
         registry.delete(camera_id)
 
@@ -160,6 +190,12 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
         return {"state": sup.state, "since": since.isoformat(timespec="seconds").replace("+00:00", "Z"),
                 "uptime": round(sup.uptime(now), 1), "reconnect_count": registry.reconnect_count(camera_id),
                 "last_error": last_error.get(camera_id)}
+
+    @app.get("/system")
+    async def system():
+        return {"capabilities": capabilities,
+                "decode": {"requested": decode, "active": profile.name, "reason": fallback_reason},
+                "metrics": metrics}
 
     @app.get("/cameras")
     async def list_cameras():
@@ -178,12 +214,17 @@ def create_app(db_path, command=build_command, delivery_fps=10, worker_class=Wor
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
+        def on_latency(camera_id, ms):
+            if camera_id in latency and 0 <= ms < 60_000:   # ignore nonsense from a browser with a wrong clock
+                latency[camera_id].add(ms)
+
         await delivery.serve(websocket, hub, delivery_fps,
-                             lambda camera_id: status(camera_id) if camera_id in supervisors else None)
+                             status=lambda camera_id: status(camera_id) if camera_id in supervisors else None,
+                             metrics=lambda: metrics, on_latency=on_latency)
 
     return app
 
 
 def main() -> FastAPI:
     """Entry point: uvicorn --factory backend.app:main"""
-    return create_app(os.environ.get("CAMERA_DB", "cameras.db"))
+    return create_app(os.environ.get("CAMERA_DB", "cameras.db"), decode=os.environ.get("DECODE", "cpu"))

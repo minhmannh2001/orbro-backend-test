@@ -10,6 +10,12 @@
   header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; }
   header h1 { font-size: 15px; margin: 0; }
   header select { background: #1c2028; color: inherit; border: 1px solid #3a3f4b; border-radius: 4px; font: inherit; }
+  #sys { margin-left: auto; font-variant-numeric: tabular-nums; color: #9aa3b2; }
+  #sys b { color: #d7dbe2; font-weight: 600; }
+  #env { position: relative; } #env summary { cursor: pointer; color: #9aa3b2; }
+  #env table { position: absolute; right: 0; top: 22px; z-index: 5; background: #1c2028; border: 1px solid #3a3f4b;
+               border-radius: 6px; padding: 6px 10px; border-collapse: collapse; white-space: nowrap; font-size: 12px; }
+  #env td { padding: 2px 8px; vertical-align: top; } #env td:first-child { color: #9aa3b2; }
   #conn { padding: 2px 8px; border-radius: 10px; background: #3a3f4b; }
   #conn.ok { background: #1f6f4a; } #conn.bad { background: #8a2f2f; }
   .grid { display: grid; gap: 4px; padding: 0 12px 12px; }
@@ -33,6 +39,8 @@
 <header>
   <h1>Lưới camera</h1>
   <label>Bố cục <select id="layout"><option>2x2</option><option>3x3</option><option>4x4</option><option>8x4</option></select></label>
+  <span id="sys"></span>
+  <details id="env"><summary>Môi trường</summary><table></table></details>
   <span id="conn">đang kết nối…</span>
 </header>
 <div class="grid" id="grid"></div>
@@ -63,7 +71,7 @@ const cells = [...Array(MAX_CELLS)].map((_, i) => {
   const cell = { i, el, canvas: el.querySelector("canvas"), camSelect: el.querySelector(".cam"),
                  fpsSelect: el.querySelector(".fps"), info: el.querySelector(".info"), badge: el.querySelector(".state"), empty: el.querySelector(".empty"),
                  camera: s.camera ?? null, fps: s.fps ?? DEFAULT_FPS, busy: false, count: 0,
-                 requested: null, effective: null, dropped: 0 };
+                 requested: null, effective: null, dropped: 0, latencies: [] };
   cell.ctx = cell.canvas.getContext("2d");
   cell.fpsSelect.value = cell.fps;
   cell.camSelect.onchange = () => {
@@ -132,6 +140,7 @@ async function draw(data) {
     bitmap.close();  // free the decoded pixels now instead of waiting for GC
     cell.empty.style.display = "none";
     cell.count++;
+    cell.latencies.push(Date.now() - header.t_recv * 1000);  // System latency: t_display - t_recv
   } finally {
     cell.busy = false;
   }
@@ -153,7 +162,34 @@ function showStatus(cell) {
   cell.badge.title = st && st.last_error ? `Lỗi gần nhất: ${st.last_error}` : "";
 }
 
+// System panel (issue 10) and the "Môi trường" details (issue 09).
+const GB = b => (b / 1e9).toFixed(1);
+let gpuReason = "";
+function showMetrics(m) {
+  const sys = document.getElementById("sys"), ffmpeg = m.processes.filter(p => p.role === "ffmpeg");
+  gpuReason = m.system.gpu.reason;
+  sys.innerHTML = `CPU <b>${m.system.cpu_percent.toFixed(0)}%</b> · RAM <b>${GB(m.system.memory_used)}</b>/${GB(m.system.memory_total)} GB` +
+    ` · GPU <b>${m.system.gpu.percent ?? "N/A"}</b> · ${ffmpeg.length} ffmpeg: ` +
+    `<b>${ffmpeg.reduce((a, p) => a + p.cpu_percent, 0).toFixed(0)}%</b> CPU, <b>${(ffmpeg.reduce((a, p) => a + p.rss, 0) / 1e6).toFixed(0)}</b> MB`;
+  sys.title = `GPU: N/A vì ${gpuReason}\nCPU% tính trên mọi core (100% = 1 core cho từng process)`;
+}
+document.getElementById("env").ontoggle = async e => {
+  if (!e.target.open) return;
+  const s = await (await fetch("/system")).json(), c = s.capabilities, f = c.ffmpeg;
+  const rows = [
+    ["Hệ điều hành", `${c.os} ${c.arch}${c.in_container ? " (trong container)" : ""}`],
+    ["CPU / RAM thấy được", `${c.cpu_count} core · ${GB(c.memory_bytes)} GB`],
+    ["ffmpeg", f ? `${f.version} · MJPEG ${f.mjpeg_encoder ? "có" : "không"} · filter ${Object.entries(f.filters).map(([k, v]) => `${k} ${v ? "✓" : "✗"}`).join(", ")}` : "không tìm thấy"],
+    ["hwaccel của ffmpeg", f && f.hwaccels.length ? f.hwaccels.join(", ") : "không có"],
+    ["GPU", c.gpu.devices.length ? c.gpu.devices.join(", ") : "không thấy"],
+    ["Đo GPU", `${c.gpu.meter}: ${c.gpu.reason}`],
+    ["Decode", `${s.decode.active}${s.decode.reason ? ` (yêu cầu ${s.decode.requested}: ${s.decode.reason})` : ""}`],
+  ];
+  e.target.querySelector("table").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+};
+
 function onJson(msg) {
+  if (msg.type === "metrics") showMetrics(msg);
   if (msg.type === "status") { statuses = msg.cameras; cells.forEach(showStatus); }
   if (msg.type === "cell" && cells[msg.cell]) Object.assign(cells[msg.cell], { requested: msg.requested, effective: msg.effective });
   if (msg.type === "stats") for (const [i, s] of Object.entries(msg.cells)) if (cells[i]) cells[i].dropped = s.dropped;
@@ -181,7 +217,10 @@ setInterval(() => cells.forEach(c => {
   const want = c.requested == null ? "" : c.requested === c.effective
     ? `<span class="long">thực tế </span>${c.effective}`
     : `<span class="capped"><span class="long">yêu cầu </span>${c.requested} / <span class="long">thực tế </span>${c.effective}</span>`;
-  c.info.innerHTML = `${want} · ${c.count} fps · <span class="long">bỏ </span>${c.dropped}`;
+  const lat = c.latencies.length ? Math.round(c.latencies.reduce((a, b) => a + b, 0) / c.latencies.length) : null;
+  if (c.latencies.length) send({ type: "latency", camera: c.camera, ms: c.latencies });  // server keeps p50/p95
+  c.latencies = [];
+  c.info.innerHTML = `${want} · ${c.count} fps · <span class="long">trễ </span>${lat ?? "–"} ms · <span class="long">bỏ </span>${c.dropped}`;
   c.count = 0;
 }), 1000);
 

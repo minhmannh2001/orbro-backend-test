@@ -171,7 +171,7 @@ Kèm theo là một script benchmark. Script tăng dần số camera (4 → 8 �
      | Tắt | bật camera | Đang kết nối | |
 
    - Tham số mặc định, đều cấu hình được:
-     - T_startup = 10 s.
+     - T_startup = 15 s (ban đầu 10 s; tăng vì GOP của `fall2.mp4` là 10.4 s, đo ngày 2026-12-12).
      - T_run = max(3 s, 5 / FPS camera).
      - Backoff 1 → 2 → 4 → 8 → 16 → 30 s (trần), jitter ±20%.
      - Backoff reset sau khi camera ổn định 30 s.
@@ -258,7 +258,7 @@ Kèm theo là một script benchmark. Script tăng dần số camera (4 → 8 �
 - **Rủi ro chưa kiểm chứng:**
   - Timestamp nhảy về 0 ở điểm nối vòng lặp video.
   - Bản ffmpeg trong image có filter `drawtext` hay không. Cần có để đo Trễ toàn trình; bản Homebrew trên máy dev không có.
-- **Dữ liệu video:** 17 file H.264 có thông số lẫn lộn (800x600 đến 1080p, 24–60 fps, `fall2` và `lpr` có B-frame). GOP từ 1 s đến 4.17 s; đây là căn cứ cho T_startup.
+- **Dữ liệu video:** 17 file H.264 có thông số lẫn lộn (800x600 đến 1080p, 24–60 fps, `fall2` và `lpr` có B-frame). GOP từ 0.5 s đến 10.4 s (`fall2.mp4`: keyframe ở 0 s và 10.42 s; bản ghi cũ "tối đa 4.17 s" chỉ đúng với `lpr`); đây là căn cứ cho T_startup.
 - **Thứ tự triển khai gợi ý** (mỗi bước chạy được và kiểm tra được):
   1. Source Simulator.
   2. Registry + Probe + Command Builder + Worker + Frame Hub.

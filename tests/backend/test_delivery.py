@@ -137,3 +137,26 @@ def test_watched_cameras_status_is_pushed_every_second(client):
     statuses = [t["cameras"][str(cam)] for t in texts if t["type"] == "status"]
     assert len(statuses) >= 2
     assert statuses[-1]["state"] == "connected" and statuses[-1]["uptime"] > statuses[0]["uptime"]
+
+
+def test_browser_latency_reports_feed_the_metrics_pushed_every_second(client):
+    cam = camera(client)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "subscribe", "cell": 0, "camera": cam})
+        next_frame(ws)
+        for ms in (40, 50, 60):
+            ws.send_json({"type": "latency", "camera": cam, "ms": ms})
+        _, texts = collect(ws, 2.2)
+    metrics = [t for t in texts if t["type"] == "metrics"]
+    assert len(metrics) >= 2
+    last = metrics[-1]
+    assert last["cameras"][str(cam)]["latency"] == {"p50": 50, "p95": 59, "n": 3}
+    assert last["system"]["memory_total"] > 0
+
+
+def test_browser_can_report_a_second_of_latency_samples_at_once(client):
+    cam = camera(client)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "latency", "camera": cam, "ms": [10, 20, 30, 40, 50]})
+        _, texts = collect(ws, 1.5)
+    assert [t for t in texts if t["type"] == "metrics"][-1]["cameras"][str(cam)]["latency"]["n"] == 5
