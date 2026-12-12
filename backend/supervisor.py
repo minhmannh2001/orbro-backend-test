@@ -30,7 +30,7 @@ class Timing:
 class Supervisor:
     def __init__(self, fps, timing=Timing(), now=0.0, rng=random.random):
         self.fps, self.timing, self._rng = fps, timing, rng
-        self.state, self.since = State.CONNECTING, now
+        self.state, self.since, self.reason = State.CONNECTING, now, "started"
         self._last_frame = now
         self.backoff = timing.backoff_min   # the wait before the next retry
         self._retry_at = None
@@ -38,15 +38,15 @@ class Supervisor:
     def uptime(self, now):
         return now - self.since if self.state == State.CONNECTED else 0.0
 
-    def _to(self, state, now):
-        self.state, self.since = state, now
+    def _to(self, state, now, reason):
+        self.state, self.since, self.reason = state, now, reason
 
-    def _incident(self, now):
+    def _incident(self, now, reason):
         if self.state == State.RECONNECTING:   # the retry failed: wait longer next time
             self.backoff = min(self.backoff * 2, self.timing.backoff_max)
         jitter = 1 + self.timing.jitter * (2 * self._rng() - 1)
         self._retry_at = now + self.backoff * jitter
-        self._to(State.LOST, now)
+        self._to(State.LOST, now, reason)
         return ["kill", "incident"]
 
     def t_run(self):
@@ -57,37 +57,41 @@ class Supervisor:
         if event == "disable":
             if self.state == State.DISABLED:
                 return []
-            self._to(State.DISABLED, now)
+            self._to(State.DISABLED, now, "disabled")
             return ["kill"]
         if self.state == State.DISABLED:
             if event == "enable":
-                self._start(now)
+                self._start(now, "enabled")
                 return ["start"]
             if event == "config" and fps:
                 self.fps = fps
             return []
         if event == "config":   # not an incident: no reconnect counted, no alert, but uptime starts over
             self.fps = fps or self.fps
-            self._start(now)
+            self._start(now, "configuration changed")
             return ["kill", "start"]
 
         if event == "frame":
             self._last_frame = now
         if self.state in (State.CONNECTING, State.RECONNECTING):
             if event == "frame":
-                self._to(State.CONNECTED, now)
-            elif event == "exit" or event == "tick" and now - self.since > self.timing.t_startup:
-                return self._incident(now)
+                self._to(State.CONNECTED, now, "first frame")
+            elif event == "exit":
+                return self._incident(now, "worker exited")
+            elif event == "tick" and now - self.since > self.timing.t_startup:
+                return self._incident(now, f"no first frame within {self.timing.t_startup:g} s")
         elif self.state == State.CONNECTED:
-            if event == "exit" or event == "tick" and now - self._last_frame > self.t_run():
-                return self._incident(now)
+            if event == "exit":
+                return self._incident(now, "worker exited")
+            if event == "tick" and now - self._last_frame > self.t_run():
+                return self._incident(now, f"no frame for {now - self._last_frame:.1f} s")
             if event == "tick" and now - self.since >= self.timing.stable:
                 self.backoff = self.timing.backoff_min   # stable again: the next incident starts from the minimum
         elif self.state == State.LOST and event == "tick" and now >= self._retry_at:
-            self._to(State.RECONNECTING, now)
+            self._to(State.RECONNECTING, now, f"retry after {self._retry_at - self.since:.1f} s backoff")
             return ["start", "reconnect"]
         return []
 
-    def _start(self, now):
-        self._to(State.CONNECTING, now)
+    def _start(self, now, reason):
+        self._to(State.CONNECTING, now, reason)
         self._last_frame = now

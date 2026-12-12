@@ -54,3 +54,25 @@ def test_dead_camera_keeps_retrying_and_its_reconnect_count_survives_a_restart(t
         assert "rtsp://admin:***@127.0.0.1:1/cam" in status["last_error"], "URL shown, password masked"
     with app(tmp_path / "c.db") as client:
         assert client.get(f"/cameras/{cam}/status").json()["reconnect_count"] >= 3
+
+
+def test_incidents_are_recorded_alerted_once_and_pushed_to_the_browser(tmp_path):
+    import json
+    with app(tmp_path / "c.db") as client:
+        with client.websocket_connect("/ws") as ws:
+            cam = add(client, DEAD)
+            wait_status(client, cam, lambda s: s["reconnect_count"] >= 2)
+            pushed = []
+            while len([e for e in pushed if e["kind"] == "incident"]) < 2:
+                msg = ws.receive()
+                if msg.get("text") and (m := json.loads(msg["text"]))["type"] == "event":
+                    pushed.append(m)
+        stored = client.get("/events", params={"camera_id": cam}).json()["items"][::-1]
+
+    chain = [(e["from_state"], e["to_state"], e["kind"]) for e in stored]
+    assert chain[:4] == [("connecting", "lost", "incident"), ("lost", "reconnecting", "recovery"),
+                         ("reconnecting", "lost", "incident"), ("lost", "reconnecting", "recovery")]
+    incidents = [e for e in stored if e["kind"] == "incident"]
+    assert incidents[0]["alert"] == "alert" and all(e["alert"] is None for e in incidents[1:]), "cooldown"
+    assert incidents[0]["reason"] == "worker exited"
+    assert [e["id"] for e in pushed] == [e["id"] for e in stored[:len(pushed)]], "browser got them in order"

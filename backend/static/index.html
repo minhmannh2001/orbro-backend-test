@@ -16,6 +16,14 @@
   #env table { position: absolute; right: 0; top: 22px; z-index: 5; background: #1c2028; border: 1px solid #3a3f4b;
                border-radius: 6px; padding: 6px 10px; border-collapse: collapse; white-space: nowrap; font-size: 12px; }
   #env td { padding: 2px 8px; vertical-align: top; } #env td:first-child { color: #9aa3b2; }
+  #events summary { cursor: pointer; color: #9aa3b2; } #events { position: relative; }
+  #events ol { position: absolute; right: 0; top: 22px; z-index: 5; width: 520px; max-height: 60vh; overflow: auto; margin: 0;
+               padding: 6px 10px; list-style: none; background: #1c2028; border: 1px solid #3a3f4b; border-radius: 6px; font-size: 12px; }
+  #events li { padding: 3px 0; border-bottom: 1px solid #262b35; } #events li.incident { color: #f08a8a; }
+  #events li time { color: #6b7385; margin-right: 6px; font-variant-numeric: tabular-nums; }
+  #toasts { position: fixed; right: 12px; bottom: 12px; display: flex; flex-direction: column; gap: 6px; z-index: 10; }
+  .toast { background: #a83232; color: #fff; padding: 8px 12px; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,.4); max-width: 360px; }
+  .cell.alarm { outline: 3px solid #e04848; outline-offset: -3px; }
   #conn { padding: 2px 8px; border-radius: 10px; background: #3a3f4b; }
   #conn.ok { background: #1f6f4a; } #conn.bad { background: #8a2f2f; }
   .grid { display: grid; gap: 4px; padding: 0 12px 12px; }
@@ -40,10 +48,12 @@
   <h1>Lưới camera</h1>
   <label>Bố cục <select id="layout"><option>2x2</option><option>3x3</option><option>4x4</option><option>8x4</option></select></label>
   <span id="sys"></span>
+  <details id="events"><summary>Sự kiện</summary><ol></ol></details>
   <details id="env"><summary>Môi trường</summary><table></table></details>
   <span id="conn">đang kết nối…</span>
 </header>
 <div class="grid" id="grid"></div>
+<div id="toasts"></div>
 <script>
 // One WebSocket for the whole page. Each cell subscribes to one camera at its own FPS (cell FPS).
 // Frames: binary, uint16 header length + JSON header {cell, camera, frame_id, t_recv, t_sent} + JPEG.
@@ -188,7 +198,45 @@ document.getElementById("env").ontoggle = async e => {
   e.target.querySelector("table").innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
 };
 
+// Events and alerts (issue 08). Every state change is listed; only incidents the server marked as
+// "alert" pop up, and "grouped" ones (many cameras failing at once) are shown as a single toast.
+const KINDS = { incident: "Sự cố", recovery: "phục hồi", config: "đổi cấu hình", toggle: "bật/tắt" };
+const eventList = document.querySelector("#events ol");
+let grouped = [], groupTimer = null;
+function eventItem(e) {
+  const li = document.createElement("li");
+  li.className = e.kind;
+  li.innerHTML = `<time>${new Date(e.at).toLocaleTimeString()}</time>`;
+  li.append(`${e.camera_name} (#${e.camera_id}): ${STATES[e.from_state]} → ${STATES[e.to_state]} · ${KINDS[e.kind]} · ${e.reason}`);
+  return li;
+}
+async function loadEvents() {
+  const page = await (await fetch("/events?limit=100")).json();
+  eventList.replaceChildren(...page.items.map(eventItem));
+}
+function toast(text) {
+  const el = Object.assign(document.createElement("div"), { className: "toast", textContent: text });
+  document.getElementById("toasts").append(el);
+  setTimeout(() => el.remove(), 6000);
+}
+function onEvent(e) {
+  eventList.prepend(eventItem(e));
+  while (eventList.children.length > 200) eventList.lastChild.remove();
+  if (!e.alert) return;
+  for (const c of cells) if (c.camera === e.camera_id && visible(c)) {
+    c.el.classList.add("alarm");
+    setTimeout(() => c.el.classList.remove("alarm"), 5000);
+  }
+  if (e.alert === "alert") return toast(`Sự cố: ${e.camera_name} (#${e.camera_id}) ${STATES[e.to_state].toLowerCase()}: ${e.reason}`);
+  grouped.push(e.camera_name);
+  groupTimer ??= setTimeout(() => {  // one toast for everything grouped within a second
+    toast(`Sự cố đồng loạt: thêm ${grouped.length} camera mất kết nối (${grouped.slice(0, 5).join(", ")}${grouped.length > 5 ? ", …" : ""})`);
+    grouped = []; groupTimer = null;
+  }, 1000);
+}
+
 function onJson(msg) {
+  if (msg.type === "event") onEvent(msg);
   if (msg.type === "metrics") showMetrics(msg);
   if (msg.type === "status") { statuses = msg.cameras; cells.forEach(showStatus); }
   if (msg.type === "cell" && cells[msg.cell]) Object.assign(cells[msg.cell], { requested: msg.requested, effective: msg.effective });
@@ -202,6 +250,7 @@ function connect() {
   ws.onopen = async () => {
     conn.textContent = "đã kết nối"; conn.className = "ok";
     await loadCameras().catch(() => {});
+    loadEvents().catch(() => {});
     cells.forEach(subscribe);
   };
   ws.onmessage = e => typeof e.data === "string" ? onJson(JSON.parse(e.data)) : draw(e.data);

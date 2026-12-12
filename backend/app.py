@@ -4,15 +4,17 @@ import logging
 import os
 import time
 from datetime import datetime, timezone
+from typing import Annotated
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Response, WebSocket
+from fastapi import FastAPI, HTTPException, Query, Response, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 
 from backend import delivery
 from backend.command import build_command, select_profile
+from backend.events import AlertGate, EventStore
 from backend.hub import Frame, FrameHub
 from backend.metrics import LatencyStats, RateMeter, SystemSampler
 from backend.probe import probe
@@ -40,6 +42,7 @@ def create_app(db_path, command=None, delivery_fps=10, worker_class=Worker, timi
     receive_fps: dict[int, RateMeter] = {}
     latency: dict[int, LatencyStats] = {}
     sampler, metrics = SystemSampler(), {}
+    events, alerts = EventStore(db_path), AlertGate()
     supervisors: dict[int, Supervisor] = {}
     exited: set[int] = set()            # cameras whose current worker exited since the last tick
     last_error: dict[int, str] = {}
@@ -51,7 +54,7 @@ def create_app(db_path, command=None, delivery_fps=10, worker_class=Worker, timi
                 return
             hub.put(camera.id, Frame(jpeg, frame_id, t_recv, camera_fps=camera.fps))
             receive_fps[camera.id].tick(time.monotonic())
-            supervisors[camera.id].handle("frame", time.monotonic())   # never returns actions
+            transition(camera, "frame")   # never returns actions; records "first frame" if it connects
 
         def on_exit(code, tail):
             if workers.get(camera.id) is worker:   # a worker we stopped on purpose is not news
@@ -67,12 +70,25 @@ def create_app(db_path, command=None, delivery_fps=10, worker_class=Worker, timi
             await worker.stop()
         hub.drop(camera_id)  # no stale image once the camera is gone
 
+    def transition(camera, event):
+        """Feed one event to the camera's supervisor; store an event if its state changed. Returns the actions."""
+        sup = supervisors[camera.id]
+        before = sup.state
+        now = time.monotonic()
+        actions = sup.handle(event, now, fps=camera.fps)
+        if sup.state != before or event == "config" and actions:
+            kind = ("config" if event == "config" else "toggle" if event in ("enable", "disable")
+                    else "incident" if "incident" in actions else "recovery")
+            alert = alerts.decide(camera.id, now) if kind == "incident" else None
+            events.add(camera.id, camera.name, before, sup.state, kind, sup.reason, alert)
+        return actions
+
     async def apply(camera, event):
         """Feed one event to the camera's supervisor and carry out its actions."""
         async with lock:
             if camera.id not in supervisors:
                 return []
-            actions = supervisors[camera.id].handle(event, time.monotonic(), fps=camera.fps)
+            actions = transition(camera, event)
             for action in actions:
                 if action == "kill":
                     await stop_worker(camera.id)
@@ -145,6 +161,7 @@ def create_app(db_path, command=None, delivery_fps=10, worker_class=Worker, timi
         for camera_id in list(workers):
             await stop_worker(camera_id)
         registry.close()
+        events.close()
 
     app = FastAPI(title="Camera streaming", lifespan=lifespan)
 
@@ -191,6 +208,13 @@ def create_app(db_path, command=None, delivery_fps=10, worker_class=Worker, timi
                 "uptime": round(sup.uptime(now), 1), "reconnect_count": registry.reconnect_count(camera_id),
                 "last_error": last_error.get(camera_id)}
 
+    @app.get("/events")
+    async def list_events(camera_id: int | None = None, since: datetime | None = None, until: datetime | None = None,
+                          limit: Annotated[int, Query(ge=1, le=500)] = 50, offset: Annotated[int, Query(ge=0)] = 0):
+        """Camera state changes, newest first. Times are ISO 8601; without a zone they are taken as UTC."""
+        as_utc = lambda t: events.utc(t if t.tzinfo else t.replace(tzinfo=timezone.utc)) if t else None
+        return events.query(camera_id, as_utc(since), as_utc(until), limit, offset)
+
     @app.get("/system")
     async def system():
         return {"capabilities": capabilities,
@@ -220,7 +244,7 @@ def create_app(db_path, command=None, delivery_fps=10, worker_class=Worker, timi
 
         await delivery.serve(websocket, hub, delivery_fps,
                              status=lambda camera_id: status(camera_id) if camera_id in supervisors else None,
-                             metrics=lambda: metrics, on_latency=on_latency)
+                             metrics=lambda: metrics, on_latency=on_latency, events=events)
 
     return app
 

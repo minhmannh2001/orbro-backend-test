@@ -177,3 +177,24 @@ def test_disable_stops_from_any_state_and_enable_starts_connecting():
         assert s.handle("config", 100.0) == []         # disabled: nothing to restart
         assert s.handle("enable", 101.0) == ["start"]
         assert s.state == State.CONNECTING and s.since == 101.0
+
+
+def test_each_transition_says_why_it_happened():
+    s = started()
+    s.handle("tick", 10.5)
+    assert s.reason == "no first frame within 10 s"
+    s.handle("tick", 12.0)
+    assert s.reason == "retry after 1.0 s backoff"
+    s.handle("frame", 13.0)
+    assert s.reason == "first frame"
+    s.handle("tick", 16.5)
+    assert s.reason == "no frame for 3.5 s"
+    s.handle("tick", 18.0)
+    s.handle("exit", 19.0)
+    assert s.reason == "worker exited"
+    s.handle("config", 20.0)
+    assert s.reason == "configuration changed"
+    s.handle("disable", 21.0)
+    assert s.reason == "disabled"
+    s.handle("enable", 22.0)
+    assert s.reason == "enabled"

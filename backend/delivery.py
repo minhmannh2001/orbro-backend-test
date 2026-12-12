@@ -11,6 +11,7 @@ Server -> browser:
   JSON {"type": "stats", "cells": {cell: {"sent", "dropped"}}} every second
   JSON {"type": "status", "cameras": {camera: {"state", "since", "uptime", ...}}} every second, watched cameras only
   JSON {"type": "metrics", "system", "processes", "cameras"} every second (same as GET /system's "metrics")
+  JSON {"type": "event", ...}  each camera state change from the moment the socket opened (same as GET /events)
 """
 import asyncio
 import json
@@ -36,7 +37,7 @@ def _fps(value) -> float:
 
 
 async def serve(ws: WebSocket, hub: FrameHub, default_fps: float, status=lambda camera_id: None,
-                metrics=lambda: None, on_latency=lambda camera_id, ms: None):
+                metrics=lambda: None, on_latency=lambda camera_id, ms: None, events=None):
     """Each cell has its own pacer and at most one message waiting to be sent. If the browser is slower than
     the cells' FPS, a newer frame replaces the waiting one and the cell's "dropped" count goes up, so memory
     never grows with a slow client."""
@@ -47,11 +48,18 @@ async def serve(ws: WebSocket, hub: FrameHub, default_fps: float, status=lambda 
     reported: dict[int, tuple] = {}                # cell -> (requested, effective) last told to the browser
     stats: dict[int, dict] = {}                    # cell -> {"sent", "dropped"}
     wake = asyncio.Event()
+    seen_event = events.last_id if events else 0
 
     async def tick_loop():
+        nonlocal seen_event
         next_stats = time.monotonic() + 1
         while True:
             now = time.monotonic()
+            if events and events.last_id > seen_event:
+                for event in events.after(seen_event):
+                    notes[("event", event["id"])] = json.dumps({"type": "event", **event})
+                seen_event = events.last_id
+                wake.set()
             for cell, (camera, pacer) in list(cells.items()):
                 frame = hub.latest(camera)
                 if frame is None:

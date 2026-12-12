@@ -136,3 +136,14 @@ def test_system_describes_the_container_and_why_gpu_is_not_measured(simulator):
     assert system["decode"]["active"] == "cpu"
     assert system["metrics"]["system"]["gpu"]["percent"] is None
     print(f"arch={caps['arch']} cpus={caps['cpu_count']} hwaccels={caps['ffmpeg']['hwaccels']} gpu: {caps['gpu']['reason']}")
+
+
+def test_smoke_script_passes(simulator):
+    """Issue 11: the one-command smoke test passes against the stack."""
+    import subprocess
+    from conftest import ENV, ROOT
+    assert wait_for(lambda: http("GET", "/docs")[0] == 200, timeout=60), "backend did not come up"
+    r = subprocess.run(["python3", "scripts/smoke.py"], cwd=ROOT, env={**ENV, "BACKEND": BACKEND},
+                       capture_output=True, text=True, timeout=300)
+    print(r.stdout)
+    assert r.returncode == 0, r.stdout + r.stderr
