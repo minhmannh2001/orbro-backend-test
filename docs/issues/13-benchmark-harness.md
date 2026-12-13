@@ -19,11 +19,19 @@ Một script benchmark:
 
 ## Acceptance criteria
 
-- [ ] Một lệnh chạy hết các mức và sinh CSV cùng bảng tóm tắt.
-- [ ] Bảng tóm tắt có đủ: số camera, FPS trung bình / thấp nhất, Trễ hệ thống p50/p95, CPU hệ thống, CPU nguồn giả lập, RAM.
-- [ ] Ghi được điểm gãy (hoặc ghi rõ là 64 camera vẫn đạt).
-- [ ] Chạy lại 2 lần cho kết quả cùng xu hướng. Chênh lệch được ghi chú.
+- [x] Một lệnh chạy hết các mức và sinh CSV cùng bảng tóm tắt.
+- [x] Bảng tóm tắt có đủ: số camera, FPS trung bình / thấp nhất, Trễ hệ thống p50/p95, CPU hệ thống, CPU nguồn giả lập, RAM.
+- [x] Ghi được điểm gãy (hoặc ghi rõ là 64 camera vẫn đạt).
+- [x] Chạy lại 2 lần cho kết quả cùng xu hướng. Chênh lệch được ghi chú.
 
 ## Blocked by
 
 - [12](12-scale-to-32.md)
+
+## Kết quả (2026-12-13, đợt C)
+
+- `python3 scripts/bench.py [--levels 4,8,16,32,48,64] [--seconds 120] [--cell-fps 15] [--keep]` chạy compose riêng `orbro-bench` (cổng 28000/28554), người xem giả chạy trong container, CPU từng container lấy từ `docker stats`. Kết quả vào `bench/<thời điểm>/`: `levels.csv`, `cameras.csv`, `summary.md`, `system.json`.
+- Điểm gãy: FPS nhận < 80% FPS camera, hoặc FPS tới người xem < 80% FPS ô người xem yêu cầu.
+- Kết quả cuối (10 fps/ô): 4, 8, 16, 32 đạt; gãy ở 48. Ở 15 fps/ô: gãy ở 32.
+- Lặp lại: hai lần chạy cùng cấu hình cho cùng điểm gãy, chênh lệch FPS < 0.5 fps. Lần ffmpeg mặc định cho điểm gãy 32 và 16, do 16 camera đã sát giới hạn CPU.
+- Mô tả từng lần chạy: `bench/README.md`.

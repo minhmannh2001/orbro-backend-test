@@ -1,9 +1,15 @@
 """Worker: one ffmpeg process that writes JPEGs to stdout (ADR 0002)."""
 import asyncio
 import collections
+import os
 import time
 
 from backend.jpeg import JpegSplitter
+
+# ffmpeg runs 5 steps below the backend: when the CPU is saturated, delivering frames to viewers (Python) is
+# served first and ffmpeg loses a little receive FPS, instead of every viewer losing half its frames.
+# Measured with 32 cameras on 10 cores: without it, viewers got 8 fps of 15 while ffmpeg still received 14.7.
+NICE = 5
 
 
 class Worker:
@@ -20,7 +26,8 @@ class Worker:
 
     async def start(self):
         self._proc = await asyncio.create_subprocess_exec(
-            *self._args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            *self._args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            preexec_fn=lambda: os.nice(NICE))
         self._task = asyncio.create_task(self._run())
 
     async def _run(self):

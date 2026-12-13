@@ -36,3 +36,13 @@ def test_unavailable_decode_profile_falls_back_to_cpu_and_says_why(tmp_path):
     with TestClient(create_app(tmp_path / "c.db", command=pattern_command, decode="videotoolbox")) as client:
         decode = client.get("/system").json()["decode"]
     assert decode["requested"] == "videotoolbox" and decode["active"] == "cpu" and "videotoolbox" in decode["reason"]
+
+
+def test_supervision_timings_come_from_the_environment_and_are_shown(tmp_path, monkeypatch):
+    from backend.app import main
+    monkeypatch.setenv("CAMERA_DB", str(tmp_path / "c.db"))
+    monkeypatch.setenv("T_STARTUP", "20")
+    monkeypatch.setenv("BACKOFF_MAX", "60")
+    with TestClient(main()) as client:
+        timing = client.get("/system").json()["timing"]
+    assert timing["t_startup"] == 20 and timing["backoff_max"] == 60 and timing["t_run_min"] == 3

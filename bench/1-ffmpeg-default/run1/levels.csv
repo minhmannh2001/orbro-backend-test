@@ -1,0 +1,5 @@
+cameras,fps_in_mean,fps_in_min,fps_out_mean,latency_p50_ms,latency_p95_ms,dropped,cpu_backend_pct,cpu_ffmpeg_pct_per_camera,cpu_source_pct,cpu_viewer_pct,vm_cpu_pct,ram_backend_mb,rss_ffmpeg_mb_per_camera,vm_ram_used_gb
+4,15.0,15.0,15.0,9.6,43.1,0,137.06,33.34,9.42,1.06,15.76,679.2,197.47,1.99
+8,14.97,14.95,14.88,24.0,52.5,0,329.03,38.61,29.02,2.89,36.12,1341.94,199.98,2.72
+16,15.18,15.05,12.17,39.3,145.2,0,794.53,47.95,65.95,5.6,87.07,2728.81,204.9,4.15
+32,8.96,4.8,3.34,188.7,432.0,10,825.6,24.34,145.12,4.12,95.11,6102.44,226.0,8.1

@@ -147,3 +147,24 @@ def test_smoke_script_passes(simulator):
                        capture_output=True, text=True, timeout=300)
     print(r.stdout)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_register_script_adds_each_camera_once(simulator):
+    """Issue 12: bulk registration is idempotent (a second run adds nothing)."""
+    import subprocess
+    from conftest import ENV, ROOT
+    assert wait_for(lambda: http("GET", "/docs")[0] == 200, timeout=60), "backend did not come up"
+    for c in json.loads(http("GET", "/cameras")[1]):   # start from no cameras: earlier tests leave some
+        http("DELETE", f"/cameras/{c['id']}")
+    run = lambda: subprocess.run(["python3", "scripts/register.py", "6"], cwd=ROOT, env={**ENV, "BACKEND": BACKEND},
+                                 capture_output=True, text=True, timeout=60)
+    first, second = run(), run()
+    urls = [c["url"] for c in json.loads(http("GET", "/cameras")[1])]
+    try:
+        assert second.stdout.strip() == "0 added, 6 already registered", second.stdout + second.stderr
+        assert sorted(u for u in urls if u.endswith(tuple(f"cam{i:02d}" for i in range(1, 7)))) == \
+            [f"rtsp://mediamtx:8554/cam{i:02d}" for i in range(1, 7)]
+        assert len(urls) == len(set(urls))
+    finally:
+        for c in json.loads(http("GET", "/cameras")[1]):
+            http("DELETE", f"/cameras/{c['id']}")

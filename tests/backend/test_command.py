@@ -49,3 +49,13 @@ def test_auto_is_reserved_and_behaves_as_cpu_for_now():
     from backend.command import CPU, select_profile
     profile, reason = select_profile("auto")
     assert profile == CPU and "auto" in reason
+
+
+def test_each_ffmpeg_uses_one_thread_and_a_cheap_scaler():
+    """With one process per camera, one thread each costs ~30% less CPU in total than ffmpeg's default
+    threading, and bilinear scaling ~20% less than the default bicubic (measured on 1080p30 -> 640x360@15)."""
+    args = build_command(CAM)
+    i = args.index("-i")
+    assert value_after(args[:i], "-threads") == "1", "decoder: one thread"
+    assert value_after(args[i:], "-threads") == "1", "filters and encoder: one thread"
+    assert ":flags=bilinear" in value_after(args, "-vf")

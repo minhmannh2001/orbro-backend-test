@@ -14,7 +14,7 @@ Có ba lý do:
 
 ## Consequences
 
-- Đổi FPS camera, độ phân giải hoặc URL đều phải restart ffmpeg. Hình sẽ gián đoạn cho tới keyframe kế tiếp (tới 4.17 s với lpr). Health Monitor phải coi đây là trạng thái "đang áp dụng cấu hình", không tính là sự cố.
+- Đổi FPS camera, độ phân giải hoặc URL đều phải restart ffmpeg. Hình sẽ gián đoạn cho tới keyframe kế tiếp (tới 10.4 s với fall2, đo 2026-12-12). Health Monitor phải coi đây là trạng thái "đang áp dụng cấu hình", không tính là sự cố.
 - Mỗi camera chỉ có một kích thước đầu ra. Muốn ô lớn và ô nhỏ có độ phân giải khác nhau thì phải nén thêm lần nữa. Hiện tại chưa làm.
-- RAM chủ yếu nằm ở các process ffmpeg. Ước lượng khoảng 50 MB/process, 32 camera ≈ 1.6 GB. Con số này phải được đo lại khi chạy thật.
+- RAM chủ yếu nằm ở các process ffmpeg. Ước lượng ban đầu 50 MB/process; đo thật (benchmark 2026-12-13): ~200 MB với threading mặc định của ffmpeg, ~87 MB khi chạy 1 thread.
 - Khi server tắt, phải dọn hết các process con.

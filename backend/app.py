@@ -1,5 +1,6 @@
 """HTTP API. Keeps one Worker running per enabled camera, supervises it, and serves the cameras' latest frames."""
 import asyncio
+import dataclasses
 import logging
 import os
 import time
@@ -217,7 +218,7 @@ def create_app(db_path, command=None, delivery_fps=10, worker_class=Worker, timi
 
     @app.get("/system")
     async def system():
-        return {"capabilities": capabilities,
+        return {"capabilities": capabilities, "timing": dataclasses.asdict(timing),
                 "decode": {"requested": decode, "active": profile.name, "reason": fallback_reason},
                 "metrics": metrics}
 
@@ -251,4 +252,6 @@ def create_app(db_path, command=None, delivery_fps=10, worker_class=Worker, timi
 
 def main() -> FastAPI:
     """Entry point: uvicorn --factory backend.app:main"""
-    return create_app(os.environ.get("CAMERA_DB", "cameras.db"), decode=os.environ.get("DECODE", "cpu"))
+    env = {f.name: float(os.environ[f.name.upper()]) for f in dataclasses.fields(Timing) if f.name.upper() in os.environ}
+    return create_app(os.environ.get("CAMERA_DB", "cameras.db"), decode=os.environ.get("DECODE", "cpu"),
+                      timing=Timing(**env))

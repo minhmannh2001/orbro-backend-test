@@ -15,8 +15,8 @@ Nguồn: [PRD 0001](../prd/0001-camera-streaming-system.md). Đánh dấu `[x]` 
 | [x] | 09 | [Platform Probe](09-platform-probe.md) | AFK | 02, 03 | Panel "Môi trường", `/system` |
 | [x] | 10 | [Metrics](10-metrics.md) | AFK | 06, 09 | FPS, Trễ hệ thống, CPU/RAM/GPU |
 | [x] | 11 | [Smoke test e2e](11-e2e-smoke-test.md) | AFK | 07, 08 | 1 lệnh, PASS/FAIL |
-| [ ] | 12 | [32 camera](12-scale-to-32.md) | AFK | 06, 07, 10 | Lưới 8x4 chạy 10 phút |
-| [ ] | 13 | [Benchmark 4 → 64](13-benchmark-harness.md) | AFK | 12 | CSV + bảng tóm tắt |
+| [x] | 12 | [32 camera](12-scale-to-32.md) | AFK | 06, 07, 10 | Lưới 8x4 chạy 10 phút |
+| [x] | 13 | [Benchmark 4 → 64](13-benchmark-harness.md) | AFK | 12 | CSV + bảng tóm tắt |
 | hoãn | 14 | [Trễ toàn trình](14-end-to-end-latency.md) | HITL | 10 | Bảng đo + ảnh chụp |
 | [ ] | 15 | [README tái lập](15-readme.md) | AFK | 12 | Clone sạch chạy được |
 

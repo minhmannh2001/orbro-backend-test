@@ -26,7 +26,16 @@ services:
     init: true
     command: ["uvicorn", "--factory", "backend.app:main", "--host", "0.0.0.0", "--port", "8000"]
     environment:
-      CAMERA_DB: /data/cameras.db
+      - CAMERA_DB=/data/cameras.db
+      # Optional, passed through from the host when set (see README "Cấu hình"):
+      - DECODE
+      - T_STARTUP
+      - T_RUN_MIN
+      - T_RUN_FRAMES
+      - BACKOFF_MIN
+      - BACKOFF_MAX
+      - JITTER
+      - STABLE
     volumes:
       - backend-data:/data
     ports:

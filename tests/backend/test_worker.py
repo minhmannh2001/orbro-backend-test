@@ -61,3 +61,19 @@ def test_exit_reports_the_last_stderr_lines():
     result = asyncio.run(run())
     assert result["code"] != 0
     assert any("Connection refused" in line for line in result["tail"]), result["tail"]
+
+
+def test_ffmpeg_runs_at_lower_priority_than_the_backend():
+    """When CPU is saturated (32 cameras), sending frames to viewers must win over decoding a little more."""
+    import os
+    import psutil
+
+    async def scenario():
+        worker = Worker(["sleep", "5"], on_frame=lambda *a: None)
+        await worker.start()
+        try:
+            return psutil.Process(worker.pid).nice()
+        finally:
+            await worker.stop()
+
+    assert asyncio.run(scenario()) == os.nice(0) + 5

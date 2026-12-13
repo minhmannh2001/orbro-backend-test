@@ -1,0 +1,89 @@
+{
+  "host": {
+    "os": "macOS-26.3.1-arm64-arm-64bit",
+    "machine": "arm64",
+    "cpus": 10
+  },
+  "docker_vm": {
+    "cpus": 10,
+    "memory_bytes": 10680365056
+  },
+  "camera": {
+    "fps": 15,
+    "width": 640,
+    "height": 360
+  },
+  "videos": [
+    "chair.mp4",
+    "door.mp4",
+    "fall2.mp4",
+    "far.mp4",
+    "garden.mp4",
+    "garden2.mp4",
+    "hide.mp4",
+    "jump.mp4",
+    "kickboard.mp4",
+    "kitchen.mp4",
+    "lpr.mp4",
+    "slip.mp4",
+    "sofa.mp4"
+  ],
+  "seconds_per_level": 120,
+  "backend_system": {
+    "capabilities": {
+      "os": "Linux",
+      "arch": "aarch64",
+      "in_container": true,
+      "cpu_count": 10,
+      "memory_bytes": 10680365056,
+      "ffmpeg": {
+        "version": "5.1.9-0+deb12u1",
+        "hwaccels": [
+          "vdpau",
+          "cuda",
+          "vaapi",
+          "drm",
+          "opencl",
+          "vulkan"
+        ],
+        "mjpeg_encoder": true,
+        "filters": {
+          "scale": true,
+          "fps": true,
+          "drawtext": true
+        }
+      },
+      "gpu": {
+        "devices": [],
+        "meter": "none",
+        "reason": "no GPU visible to this process (no /dev/dri, no nvidia-smi)"
+      }
+    },
+    "decode": {
+      "requested": "cpu",
+      "active": "cpu",
+      "reason": null
+    },
+    "metrics": {
+      "system": {
+        "cpu_percent": 2.1,
+        "memory_used": 1250562048,
+        "memory_total": 10680365056,
+        "gpu": {
+          "percent": null,
+          "reason": "no GPU visible to this process (no /dev/dri, no nvidia-smi)"
+        }
+      },
+      "processes": [
+        {
+          "role": "backend",
+          "camera": null,
+          "pid": 7,
+          "cpu_percent": 2.0,
+          "rss": 49795072
+        }
+      ],
+      "cameras": {}
+    }
+  }
+}
