@@ -22,7 +22,12 @@ Không cần GPU. Đã chạy trên macOS 26 (Apple M4, Docker Desktop, VM 10 CP
 
 ## 2. Đặt dữ liệu video
 
-Giải nén `Video_BE.zip` (file đính kèm của đề) vào `data/`. File video không được commit.
+Giải nén `Video_BE.zip` (file đính kèm của đề) vào `data/`. File zip có sẵn thư mục `Video_BE/` bên trong, nên phải
+chuyển lên một cấp. File video không được commit.
+
+```bash
+mkdir -p data && unzip -q /đường/dẫn/Video_BE.zip -x '__MACOSX/*' -d data && mv data/Video_BE/* data/ && rmdir data/Video_BE
+```
 
 ```
 data/

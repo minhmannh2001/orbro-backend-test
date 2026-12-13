@@ -24,11 +24,17 @@ Có thêm một đoạn tóm tắt tiếng Anh.
 
 ## Acceptance criteria
 
-- [ ] Làm theo README từ một bản clone sạch (máy khác hoặc thư mục mới) thì chạy được demo 4 camera mà không cần hỏi thêm.
-- [ ] Mọi lệnh trong README đã được chạy thử và cho đúng kết quả như mô tả.
-- [ ] Có bảng biến cấu hình kèm giá trị mặc định.
-- [ ] Có liên kết tới CONTEXT.md, ADR, PRD và sơ đồ dataflow.
+- [x] Làm theo README từ một bản clone sạch (máy khác hoặc thư mục mới) thì chạy được demo 4 camera mà không cần hỏi thêm.
+- [x] Mọi lệnh trong README đã được chạy thử và cho đúng kết quả như mô tả.
+- [x] Có bảng biến cấu hình kèm giá trị mặc định.
+- [x] Có liên kết tới CONTEXT.md, ADR, PRD và sơ đồ dataflow.
 
 ## Blocked by
 
 - [12](12-scale-to-32.md)
+
+## Kết quả (2026-12-13, đợt D)
+
+- Clone sạch vào thư mục mới, làm theo README: giải nén video, `docker compose up -d --build`, `register.py 4` (chạy 2 lần, lần 2 không tạo trùng). 4 camera Đã kết nối; `/docs` và snapshot trả 200; RTSP từ host đọc được.
+- Đã chạy: `scripts/smoke.py` (7/7 PASS), `pytest tests/backend tests/scripts` (98 pass), `bench.py --levels 4,8 --seconds 30` (không có điểm gãy).
+- Lỗi phát hiện và đã sửa: `Video_BE.zip` có sẵn thư mục `Video_BE/` bên trong, giải nén thẳng vào `data/` thì sai đường dẫn. README giờ có lệnh giải nén đúng.

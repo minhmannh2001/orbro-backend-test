@@ -18,7 +18,7 @@ Nguồn: [PRD 0001](../prd/0001-camera-streaming-system.md). Đánh dấu `[x]` 
 | [x] | 12 | [32 camera](12-scale-to-32.md) | AFK | 06, 07, 10 | Lưới 8x4 chạy 10 phút |
 | [x] | 13 | [Benchmark 4 → 64](13-benchmark-harness.md) | AFK | 12 | CSV + bảng tóm tắt |
 | hoãn | 14 | [Trễ toàn trình](14-end-to-end-latency.md) | HITL | 10 | Bảng đo + ảnh chụp |
-| [ ] | 15 | [README tái lập](15-readme.md) | AFK | 12 | Clone sạch chạy được |
+| [x] | 15 | [README tái lập](15-readme.md) | AFK | 12 | Clone sạch chạy được |
 
 Thứ tự gợi ý ban đầu: 01 → 02 → 03 → (04, 06, 09 song song) → (05, 07, 10) → 08 → 11 → 12 → (13, 14, 15).
 
