@@ -5,6 +5,7 @@ một WebSocket, giám sát trạng thái từng camera và tự kết nối l�
 
 - Đề bài: [TASK.md](TASK.md)
 - Báo cáo: [docs/report.md](docs/report.md)
+- **Hướng dẫn dùng giao diện, có ảnh chụp màn hình:** [docs/ui-guide.md](docs/ui-guide.md)
 - Thuật ngữ: [CONTEXT.md](CONTEXT.md) · Quyết định kiến trúc: [docs/adr/](docs/adr/) · PRD: [docs/prd/](docs/prd/0001-camera-streaming-system.md) · Issue: [docs/issues/](docs/issues/README.md)
 - Sơ đồ luồng dữ liệu: [docs/dataflow.html](docs/dataflow.html). Trang giải thích từng phần: [simulator](docs/simulator.html), [backend](docs/backend-tracer.html), [lưới live](docs/live-grid.html), [FPS ô](docs/cell-fps.html)
 
@@ -58,6 +59,10 @@ python3 scripts/register.py 32
 Dừng: `docker compose down` (giữ cấu hình camera trong volume `backend-data`), hoặc `docker compose down --volumes` (xoá hết).
 
 ## 4. Kiểm tra demo
+
+Giải thích từng phần của giao diện, kèm ảnh chụp: [docs/ui-guide.md](docs/ui-guide.md).
+
+![Lưới 2x2](docs/screenshots/01-grid-2x2.jpg)
 
 | Việc | Cách làm | Kết quả mong đợi |
 |---|---|---|
